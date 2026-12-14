@@ -4,6 +4,7 @@ import { TransactionsManager } from './TransactionsManager';
 import * as transactionsApi from '../api/transactions';
 import * as accountsApi from '../api/accounts';
 import * as categoriesApi from '../api/categories';
+import * as allocationsApi from '../api/allocations';
 
 describe('TransactionsManager Component', () => {
   beforeEach(() => {
@@ -119,6 +120,63 @@ describe('TransactionsManager Component', () => {
           amount: 10000000,
           account_id: 'acc-1',
           destination_account_id: 'acc-2',
+        })
+      );
+    });
+  });
+
+  it('allows recording an EXPENSE transaction funded by an allocation pool', async () => {
+    vi.spyOn(accountsApi, 'listAccounts').mockResolvedValue(mockAccounts);
+    vi.spyOn(categoriesApi, 'listCategories').mockResolvedValue(mockCategories);
+    vi.spyOn(transactionsApi, 'listTransactions').mockResolvedValue([]);
+    vi.spyOn(allocationsApi, 'listAllocationPools').mockResolvedValue([
+      {
+        category_id: 'cat-1',
+        category_name: 'Food & Dining',
+        accumulated_amount: 50000000,
+        used_amount: 10000000,
+        available_balance: 40000000, // Rp 400.000,00
+      },
+    ]);
+    const createSpy = vi.spyOn(transactionsApi, 'createTransaction').mockResolvedValue({
+      id: 'tx-alloc',
+      user_id: 'user-1',
+      account_id: 'acc-1',
+      category_id: 'cat-1',
+      allocation_category_id: 'cat-1',
+      allocation_category_name: 'Food & Dining',
+      type: 'EXPENSE',
+      amount: 15000000,
+      transaction_date: '2026-10-05',
+      description: 'Special dinner from saved allocation',
+      created_at: '2026-10-05T00:00:00Z',
+      updated_at: '2026-10-05T00:00:00Z',
+    });
+
+    render(<TransactionsManager />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/No transactions recorded/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Record Transaction/i }));
+
+    const allocSelect = screen.getByLabelText(/Use Allocation Fund/i);
+    fireEvent.change(allocSelect, { target: { value: 'cat-1' } });
+
+    const amountInput = screen.getByLabelText(/Amount \(IDR\)/i);
+    fireEvent.change(amountInput, { target: { value: '150000' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Transaction/i }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'EXPENSE',
+          amount: 15000000,
+          account_id: 'acc-1',
+          category_id: 'cat-1',
+          allocation_category_id: 'cat-1',
         })
       );
     });

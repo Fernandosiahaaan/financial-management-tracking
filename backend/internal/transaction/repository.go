@@ -39,6 +39,12 @@ func (r *PostgresRepository) Create(ctx context.Context, tx Transaction) (*Trans
 	}
 	defer pgxTx.Rollback(ctx)
 
+	if tx.AllocationCategoryID != nil {
+		if err := ensureSufficientAllocation(ctx, pgxTx, tx.UserID, *tx.AllocationCategoryID, tx.Amount, nil); err != nil {
+			return nil, err
+		}
+	}
+
 	// 1. Verify account exists and update balance
 	switch tx.Type {
 	case TypeIncome:
@@ -98,11 +104,11 @@ func (r *PostgresRepository) Create(ctx context.Context, tx Transaction) (*Trans
 	// 2. Insert transaction
 	insertQuery := `
 		INSERT INTO transactions (
-			user_id, account_id, destination_account_id, category_id,
+			user_id, account_id, destination_account_id, category_id, allocation_category_id,
 			type, amount, transaction_date, description
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, user_id, account_id, destination_account_id, category_id,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, user_id, account_id, destination_account_id, category_id, allocation_category_id,
 		          type, amount, transaction_date::text, description, created_at, updated_at, deleted_at;
 	`
 
@@ -112,6 +118,7 @@ func (r *PostgresRepository) Create(ctx context.Context, tx Transaction) (*Trans
 		tx.AccountID,
 		tx.DestinationAccountID,
 		tx.CategoryID,
+		tx.AllocationCategoryID,
 		tx.Type,
 		tx.Amount,
 		tx.TransactionDate,
@@ -122,6 +129,7 @@ func (r *PostgresRepository) Create(ctx context.Context, tx Transaction) (*Trans
 		&created.AccountID,
 		&created.DestinationAccountID,
 		&created.CategoryID,
+		&created.AllocationCategoryID,
 		&created.Type,
 		&created.Amount,
 		&created.TransactionDate,
@@ -145,18 +153,22 @@ func (r *PostgresRepository) Create(ctx context.Context, tx Transaction) (*Trans
 // GetByID returns a transaction with joined account and category details.
 func (r *PostgresRepository) GetByID(ctx context.Context, userID, id uuid.UUID) (*Transaction, error) {
 	query := `
-		SELECT t.id, t.user_id, t.account_id, t.destination_account_id, t.category_id,
+		SELECT t.id, t.user_id, t.account_id, t.destination_account_id, t.category_id, t.allocation_category_id,
 		       t.type, t.amount, t.transaction_date::text, t.description,
 		       t.created_at, t.updated_at, t.deleted_at,
 		       a.name AS account_name,
 		       COALESCE(da.name, '') AS destination_account_name,
 		       COALESCE(c.name, '') AS category_name,
 		       COALESCE(c.color, '') AS category_color,
-		       COALESCE(c.icon, '') AS category_icon
+		       COALESCE(c.icon, '') AS category_icon,
+		       COALESCE(ac.name, '') AS allocation_category_name,
+		       COALESCE(ac.color, '') AS allocation_category_color,
+		       COALESCE(ac.icon, '') AS allocation_category_icon
 		FROM transactions t
 		JOIN accounts a ON a.id = t.account_id
 		LEFT JOIN accounts da ON da.id = t.destination_account_id
 		LEFT JOIN categories c ON c.id = t.category_id
+		LEFT JOIN categories ac ON ac.id = t.allocation_category_id
 		WHERE t.id = $1 AND t.user_id = $2 AND t.deleted_at IS NULL;
 	`
 
@@ -167,6 +179,7 @@ func (r *PostgresRepository) GetByID(ctx context.Context, userID, id uuid.UUID) 
 		&tx.AccountID,
 		&tx.DestinationAccountID,
 		&tx.CategoryID,
+		&tx.AllocationCategoryID,
 		&tx.Type,
 		&tx.Amount,
 		&tx.TransactionDate,
@@ -179,6 +192,9 @@ func (r *PostgresRepository) GetByID(ctx context.Context, userID, id uuid.UUID) 
 		&tx.CategoryName,
 		&tx.CategoryColor,
 		&tx.CategoryIcon,
+		&tx.AllocationCategoryName,
+		&tx.AllocationCategoryColor,
+		&tx.AllocationCategoryIcon,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -195,18 +211,22 @@ func (r *PostgresRepository) GetByID(ctx context.Context, userID, id uuid.UUID) 
 // List returns transactions matching the filter criteria.
 func (r *PostgresRepository) List(ctx context.Context, userID uuid.UUID, filter ListFilter) ([]Transaction, error) {
 	query := `
-		SELECT t.id, t.user_id, t.account_id, t.destination_account_id, t.category_id,
+		SELECT t.id, t.user_id, t.account_id, t.destination_account_id, t.category_id, t.allocation_category_id,
 		       t.type, t.amount, t.transaction_date::text, t.description,
 		       t.created_at, t.updated_at, t.deleted_at,
 		       a.name AS account_name,
 		       COALESCE(da.name, '') AS destination_account_name,
 		       COALESCE(c.name, '') AS category_name,
 		       COALESCE(c.color, '') AS category_color,
-		       COALESCE(c.icon, '') AS category_icon
+		       COALESCE(c.icon, '') AS category_icon,
+		       COALESCE(ac.name, '') AS allocation_category_name,
+		       COALESCE(ac.color, '') AS allocation_category_color,
+		       COALESCE(ac.icon, '') AS allocation_category_icon
 		FROM transactions t
 		JOIN accounts a ON a.id = t.account_id
 		LEFT JOIN accounts da ON da.id = t.destination_account_id
 		LEFT JOIN categories c ON c.id = t.category_id
+		LEFT JOIN categories ac ON ac.id = t.allocation_category_id
 		WHERE t.user_id = $1 AND t.deleted_at IS NULL
 	`
 
@@ -267,6 +287,7 @@ func (r *PostgresRepository) List(ctx context.Context, userID uuid.UUID, filter 
 			&tx.AccountID,
 			&tx.DestinationAccountID,
 			&tx.CategoryID,
+			&tx.AllocationCategoryID,
 			&tx.Type,
 			&tx.Amount,
 			&tx.TransactionDate,
@@ -279,6 +300,9 @@ func (r *PostgresRepository) List(ctx context.Context, userID uuid.UUID, filter 
 			&tx.CategoryName,
 			&tx.CategoryColor,
 			&tx.CategoryIcon,
+			&tx.AllocationCategoryName,
+			&tx.AllocationCategoryColor,
+			&tx.AllocationCategoryIcon,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan transaction: %w", err)
@@ -406,17 +430,25 @@ func (r *PostgresRepository) Update(ctx context.Context, userID, id uuid.UUID, n
 		}
 	}
 
+	// 3b. Verify allocation balance if using an allocation category
+	if newTx.AllocationCategoryID != nil {
+		if err := ensureSufficientAllocation(ctx, pgxTx, userID, *newTx.AllocationCategoryID, newTx.Amount, &id); err != nil {
+			return nil, err
+		}
+	}
+
 	// 4. Update the transaction row
 	updateQuery := `
 		UPDATE transactions
-		SET account_id = $1, destination_account_id = $2, category_id = $3,
-		    type = $4, amount = $5, transaction_date = $6, description = $7, updated_at = NOW()
-		WHERE id = $8 AND user_id = $9 AND deleted_at IS NULL;
+		SET account_id = $1, destination_account_id = $2, category_id = $3, allocation_category_id = $4,
+		    type = $5, amount = $6, transaction_date = $7, description = $8, updated_at = NOW()
+		WHERE id = $9 AND user_id = $10 AND deleted_at IS NULL;
 	`
 	_, err = pgxTx.Exec(ctx, updateQuery,
 		newTx.AccountID,
 		newTx.DestinationAccountID,
 		newTx.CategoryID,
+		newTx.AllocationCategoryID,
 		newTx.Type,
 		newTx.Amount,
 		newTx.TransactionDate,
@@ -510,5 +542,57 @@ func (r *PostgresRepository) SoftDelete(ctx context.Context, userID, id uuid.UUI
 		return fmt.Errorf("commit soft delete: %w", err)
 	}
 
+	return nil
+}
+
+// ensureSufficientAllocation locks active allocation rows for the target category and
+// verifies that the cumulative available allocation balance covers the requested amount.
+func ensureSufficientAllocation(
+	ctx context.Context,
+	pgxTx pgx.Tx,
+	userID, allocationCategoryID uuid.UUID,
+	amount int64,
+	excludeTxID *uuid.UUID,
+) error {
+	lockRows, err := pgxTx.Query(ctx, `
+		SELECT id FROM allocations
+		WHERE user_id = $1 AND category_id = $2 AND deleted_at IS NULL
+		FOR UPDATE;
+	`, userID, allocationCategoryID)
+	if err != nil {
+		return fmt.Errorf("lock category allocations: %w", err)
+	}
+	lockRows.Close()
+
+	var totalAllocated int64
+	if err := pgxTx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(allocated_amount), 0)
+		FROM allocations
+		WHERE user_id = $1 AND category_id = $2 AND deleted_at IS NULL;
+	`, userID, allocationCategoryID).Scan(&totalAllocated); err != nil {
+		return fmt.Errorf("sum category allocations: %w", err)
+	}
+
+	var totalUsed int64
+	if excludeTxID != nil {
+		err = pgxTx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(amount), 0)
+			FROM transactions
+			WHERE user_id = $1 AND allocation_category_id = $2 AND type = 'EXPENSE' AND id != $3 AND deleted_at IS NULL;
+		`, userID, allocationCategoryID, *excludeTxID).Scan(&totalUsed)
+	} else {
+		err = pgxTx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(amount), 0)
+			FROM transactions
+			WHERE user_id = $1 AND allocation_category_id = $2 AND type = 'EXPENSE' AND deleted_at IS NULL;
+		`, userID, allocationCategoryID).Scan(&totalUsed)
+	}
+	if err != nil {
+		return fmt.Errorf("sum used allocation transactions: %w", err)
+	}
+
+	if totalAllocated == 0 || totalAllocated-totalUsed < amount {
+		return ErrInsufficientAllocationBalance
+	}
 	return nil
 }

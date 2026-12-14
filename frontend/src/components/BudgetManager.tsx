@@ -75,8 +75,8 @@ export const BudgetManager: React.FC = () => {
   const totalPlanned = budgets.reduce((sum, b) => sum + b.planned_amount, 0);
   const totalActual = budgets.reduce((sum, b) => sum + b.actual_amount, 0);
   const totalVariance = totalPlanned - totalActual;
-  // Sisa Buying Power setelah Budget Planned dihitung sebagai Projected Cycle Savings
-  const projectedCycleSavings = budgetBuyingPower > totalPlanned ? budgetBuyingPower - totalPlanned : 0;
+  // Projected Savings = Total Income - (Budget Planned + Allocation)
+  const projectedCycleSavings = cycleIncome - (totalPlanned + totalAllocated);
   const totalCycleSavings = totalAllocated + projectedCycleSavings;
   const isOverBuyingPower = cycleIncome > 0 && totalPlanned > budgetBuyingPower;
 
@@ -249,11 +249,15 @@ export const BudgetManager: React.FC = () => {
         </div>
         <div className="budget-summary-chip">
           <span className="budget-summary-chip__label">Projected Savings</span>
-          <span className="budget-summary-chip__value text-success">+{fmtIDR(projectedCycleSavings)}</span>
+          <span className={`budget-summary-chip__value ${projectedCycleSavings >= 0 ? 'text-success' : 'text-danger'}`}>
+            {projectedCycleSavings >= 0 ? '+' : ''}{fmtIDR(projectedCycleSavings)}
+          </span>
         </div>
         <div className="budget-summary-chip">
           <span className="budget-summary-chip__label">Total Cycle Savings</span>
-          <span className="budget-summary-chip__value text-success">+{fmtIDR(totalCycleSavings)}</span>
+          <span className={`budget-summary-chip__value ${totalCycleSavings >= 0 ? 'text-success' : 'text-danger'}`}>
+            {totalCycleSavings >= 0 ? '+' : ''}{fmtIDR(totalCycleSavings)}
+          </span>
         </div>
       </div>
 

@@ -26,6 +26,7 @@ func (h *Handler) Routes() chi.Router {
 
 	r.Post("/", h.CreateAllocation)
 	r.Get("/", h.ListAllocations)
+	r.Get("/pools", h.ListPools)
 	r.Get("/{id}", h.GetAllocation)
 	r.Put("/{id}", h.UpdateAllocation)
 	r.Delete("/{id}", h.DeleteAllocation)
@@ -99,6 +100,22 @@ func (h *Handler) ListAllocations(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, summary)
 }
 
+func (h *Handler) ListPools(w http.ResponseWriter, r *http.Request) {
+	userID, ok := auth.GetUserID(r.Context())
+	if !ok {
+		respondError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	pools, err := h.service.ListPools(r.Context(), userID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to list allocation pools")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, pools)
+}
+
 func (h *Handler) GetAllocation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := auth.GetUserID(r.Context())
 	if !ok {
@@ -156,7 +173,7 @@ func (h *Handler) UpdateAllocation(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusNotFound, "allocation not found")
 			return
 		}
-		if errors.Is(err, ErrExceedsAvailableIncome) {
+		if errors.Is(err, ErrExceedsAvailableIncome) || errors.Is(err, ErrAllocationInsufficientForUsed) {
 			respondError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -185,6 +202,10 @@ func (h *Handler) DeleteAllocation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, ErrAllocationNotFound) {
 			respondError(w, http.StatusNotFound, "allocation not found")
+			return
+		}
+		if errors.Is(err, ErrAllocationInsufficientForUsed) {
+			respondError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 		respondError(w, http.StatusInternalServerError, "failed to delete allocation")

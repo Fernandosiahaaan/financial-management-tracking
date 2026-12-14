@@ -187,7 +187,7 @@ func (r *PostgresRepository) SoftDelete(ctx context.Context, userID, id uuid.UUI
 	return nil
 }
 
-// GetActualSpending calculates the total EXPENSE transactions for a specific category within a cycle.
+// GetActualSpending calculates the total non-allocation EXPENSE transactions for a specific category within a cycle.
 func (r *PostgresRepository) GetActualSpending(ctx context.Context, userID, categoryID uuid.UUID, cycleStart, cycleEnd string) (int64, error) {
 	query := `
 		SELECT COALESCE(SUM(amount), 0)
@@ -195,6 +195,7 @@ func (r *PostgresRepository) GetActualSpending(ctx context.Context, userID, cate
 		WHERE user_id = $1
 		  AND category_id = $2
 		  AND type = 'EXPENSE'
+		  AND allocation_category_id IS NULL
 		  AND transaction_date >= $3
 		  AND transaction_date <= $4
 		  AND deleted_at IS NULL;

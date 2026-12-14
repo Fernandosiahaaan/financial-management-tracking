@@ -13,6 +13,7 @@ import (
 type Service interface {
 	CreateAllocation(ctx context.Context, userID uuid.UUID, input CreateAllocationInput) (*Allocation, error)
 	ListAllocations(ctx context.Context, userID uuid.UUID, cycleStart, cycleEnd string) (*AllocationSummary, error)
+	ListPools(ctx context.Context, userID uuid.UUID) ([]AllocationPool, error)
 	GetAllocation(ctx context.Context, userID, id uuid.UUID) (*Allocation, error)
 	UpdateAllocation(ctx context.Context, userID, id uuid.UUID, input UpdateAllocationInput) (*Allocation, error)
 	DeleteAllocation(ctx context.Context, userID, id uuid.UUID) error
@@ -31,7 +32,37 @@ func NewService(repo Repository) *DefaultService {
 func formatAllocation(a *Allocation) {
 	if a != nil {
 		a.FormattedAllocatedAmount = money.FormatIDR(a.AllocatedAmount)
+		a.FormattedAccumulatedAmount = money.FormatIDR(a.AccumulatedAmount)
+		a.FormattedUsedAmount = money.FormatIDR(a.UsedAmount)
+		a.FormattedAvailableBalance = money.FormatIDR(a.AvailableBalance)
 	}
+}
+
+func formatPool(p *AllocationPool) {
+	if p != nil {
+		p.FormattedAccumulatedAmount = money.FormatIDR(p.AccumulatedAmount)
+		p.FormattedUsedAmount = money.FormatIDR(p.UsedAmount)
+		p.FormattedAvailableBalance = money.FormatIDR(p.AvailableBalance)
+	}
+}
+
+func (s *DefaultService) enrichAllocationPool(ctx context.Context, userID uuid.UUID, a *Allocation) error {
+	if a == nil {
+		return nil
+	}
+	accumulated, used, err := s.repo.GetCategoryPoolTotals(ctx, userID, a.CategoryID, a.CycleEnd)
+	if err != nil {
+		return err
+	}
+	if accumulated == 0 && a.AllocatedAmount > 0 {
+		accumulated = a.AllocatedAmount
+	}
+	a.AccumulatedAmount = accumulated
+	a.UsedAmount = used
+	a.AvailableBalance = accumulated - used
+	a.HasCurrentCycleAllocation = true
+	formatAllocation(a)
+	return nil
 }
 
 func (s *DefaultService) CreateAllocation(ctx context.Context, userID uuid.UUID, input CreateAllocationInput) (*Allocation, error) {
@@ -84,7 +115,9 @@ func (s *DefaultService) CreateAllocation(ctx context.Context, userID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
-	formatAllocation(created)
+	if err := s.enrichAllocationPool(ctx, userID, created); err != nil {
+		return nil, err
+	}
 	return created, nil
 }
 
@@ -112,6 +145,12 @@ func (s *DefaultService) ListAllocations(ctx context.Context, userID uuid.UUID, 
 		return nil, err
 	}
 
+	totalAccumulated, totalUsed, err := s.repo.GetSummaryPoolTotals(ctx, userID, ce)
+	if err != nil {
+		return nil, err
+	}
+	totalAvailablePool := totalAccumulated - totalUsed
+
 	remainingIncome := totalIncome - totalAllocated
 	budgetBuyingPower := remainingIncome
 	if budgetBuyingPower < 0 {
@@ -119,16 +158,33 @@ func (s *DefaultService) ListAllocations(ctx context.Context, userID uuid.UUID, 
 	}
 
 	return &AllocationSummary{
-		Allocations:                allocations,
-		TotalAllocated:             totalAllocated,
-		FormattedTotalAllocated:    money.FormatIDR(totalAllocated),
-		TotalIncome:                totalIncome,
-		FormattedTotalIncome:       money.FormatIDR(totalIncome),
-		RemainingIncome:            remainingIncome,
-		FormattedRemainingIncome:   money.FormatIDR(remainingIncome),
-		BudgetBuyingPower:          budgetBuyingPower,
-		FormattedBudgetBuyingPower: money.FormatIDR(budgetBuyingPower),
+		Allocations:                 allocations,
+		TotalAllocated:              totalAllocated,
+		FormattedTotalAllocated:     money.FormatIDR(totalAllocated),
+		TotalIncome:                 totalIncome,
+		FormattedTotalIncome:        money.FormatIDR(totalIncome),
+		RemainingIncome:             remainingIncome,
+		FormattedRemainingIncome:    money.FormatIDR(remainingIncome),
+		BudgetBuyingPower:           budgetBuyingPower,
+		FormattedBudgetBuyingPower:  money.FormatIDR(budgetBuyingPower),
+		TotalAccumulated:            totalAccumulated,
+		FormattedTotalAccumulated:   money.FormatIDR(totalAccumulated),
+		TotalUsed:                   totalUsed,
+		FormattedTotalUsed:          money.FormatIDR(totalUsed),
+		TotalAvailablePool:          totalAvailablePool,
+		FormattedTotalAvailablePool: money.FormatIDR(totalAvailablePool),
 	}, nil
+}
+
+func (s *DefaultService) ListPools(ctx context.Context, userID uuid.UUID) ([]AllocationPool, error) {
+	pools, err := s.repo.ListPools(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pools {
+		formatPool(&pools[i])
+	}
+	return pools, nil
 }
 
 func (s *DefaultService) GetAllocation(ctx context.Context, userID, id uuid.UUID) (*Allocation, error) {
@@ -136,7 +192,9 @@ func (s *DefaultService) GetAllocation(ctx context.Context, userID, id uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	formatAllocation(a)
+	if err := s.enrichAllocationPool(ctx, userID, a); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -166,15 +224,41 @@ func (s *DefaultService) UpdateAllocation(ctx context.Context, userID, id uuid.U
 		return nil, ErrExceedsAvailableIncome
 	}
 
+	// Validate that reducing this allocation does not leave cumulative balance below already-used amount
+	if input.AllocatedAmount.Int64() < existing.AllocatedAmount {
+		allAccumulated, allUsed, err := s.repo.GetCategoryPoolTotals(ctx, userID, existing.CategoryID, "")
+		if err != nil {
+			return nil, err
+		}
+		if allAccumulated-existing.AllocatedAmount+input.AllocatedAmount.Int64() < allUsed {
+			return nil, ErrAllocationInsufficientForUsed
+		}
+	}
+
 	updated, err := s.repo.Update(ctx, userID, id, input.AllocatedAmount.Int64())
 	if err != nil {
 		return nil, err
 	}
-	formatAllocation(updated)
+	if err := s.enrichAllocationPool(ctx, userID, updated); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
 func (s *DefaultService) DeleteAllocation(ctx context.Context, userID, id uuid.UUID) error {
+	existing, err := s.repo.GetByID(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+
+	allAccumulated, allUsed, err := s.repo.GetCategoryPoolTotals(ctx, userID, existing.CategoryID, "")
+	if err != nil {
+		return err
+	}
+	if allUsed > 0 && allAccumulated-existing.AllocatedAmount < allUsed {
+		return ErrAllocationInsufficientForUsed
+	}
+
 	return s.repo.SoftDelete(ctx, userID, id)
 }
 

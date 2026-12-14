@@ -55,11 +55,19 @@ func (s *Service) CreateTransaction(ctx context.Context, userID uuid.UUID, req C
 		}
 	}
 
+	if req.AllocationCategoryID != nil && *req.AllocationCategoryID == uuid.Nil {
+		req.AllocationCategoryID = nil
+	}
+	if req.AllocationCategoryID != nil && req.Type != TypeExpense {
+		return nil, ErrAllocationOnlyForExpense
+	}
+
 	tx := Transaction{
 		UserID:               userID,
 		AccountID:            req.AccountID,
 		DestinationAccountID: req.DestinationAccountID,
 		CategoryID:           req.CategoryID,
+		AllocationCategoryID: req.AllocationCategoryID,
 		Type:                 req.Type,
 		Amount:               req.Amount.Int64(),
 		TransactionDate:      req.TransactionDate,
@@ -130,11 +138,19 @@ func (s *Service) UpdateTransaction(ctx context.Context, userID, id uuid.UUID, r
 		}
 	}
 
+	if req.AllocationCategoryID != nil && *req.AllocationCategoryID == uuid.Nil {
+		req.AllocationCategoryID = nil
+	}
+	if req.AllocationCategoryID != nil && req.Type != TypeExpense {
+		return nil, ErrAllocationOnlyForExpense
+	}
+
 	newTx := Transaction{
 		UserID:               userID,
 		AccountID:            req.AccountID,
 		DestinationAccountID: req.DestinationAccountID,
 		CategoryID:           req.CategoryID,
+		AllocationCategoryID: req.AllocationCategoryID,
 		Type:                 req.Type,
 		Amount:               req.Amount.Int64(),
 		TransactionDate:      req.TransactionDate,

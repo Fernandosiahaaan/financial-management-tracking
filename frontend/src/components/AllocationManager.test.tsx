@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { AllocationManager } from './AllocationManager';
 import * as allocationsApi from '../api/allocations';
+import * as budgetsApi from '../api/budgets';
 import * as categoriesApi from '../api/categories';
 import * as cycleApi from '../api/cycle';
 
@@ -164,5 +165,65 @@ describe('AllocationManager Component', () => {
         allocated_amount: 400000000,
       });
     });
+  });
+
+  it('displays carried-over allocations from past cycles and Projected Savings = income - (planned + allocation)', async () => {
+    vi.spyOn(budgetsApi, 'listBudgets').mockResolvedValue([
+      {
+        id: 'budget-1',
+        user_id: 'user-1',
+        category_id: 'cat-1',
+        cycle_start: '2026-10-01',
+        cycle_end: '2026-10-31',
+        planned_amount: 500000000, // 5M
+        actual_amount: 0,
+        variance: 500000000,
+        category_name: 'Essential Living',
+        created_at: '2026-10-01T00:00:00Z',
+        updated_at: '2026-10-01T00:00:00Z',
+      },
+    ]);
+
+    vi.spyOn(allocationsApi, 'listAllocations').mockResolvedValue({
+      allocations: [
+        {
+          id: '00000000-0000-0000-0000-000000000000',
+          user_id: 'user-1',
+          category_id: 'cat-2',
+          cycle_start: '2026-10-01',
+          cycle_end: '2026-10-31',
+          allocated_amount: 0,
+          accumulated_amount: 300000000,
+          used_amount: 50000000,
+          available_balance: 250000000,
+          has_current_cycle_allocation: false,
+          category_name: 'Emergency Fund',
+          created_at: '2026-09-01T00:00:00Z',
+          updated_at: '2026-09-01T00:00:00Z',
+        },
+      ],
+      total_allocated: 200000000, // 2M in this cycle
+      total_income: 1000000000, // 10M
+      remaining_income: 800000000,
+      total_accumulated: 500000000,
+      total_used: 50000000,
+      total_available_pool: 450000000,
+    });
+
+    render(<AllocationManager />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Emergency Fund')).toBeInTheDocument();
+      expect(screen.getByText(/Carried over from previous cycles/i)).toBeInTheDocument();
+      // Projected Savings = 10M - (5M + 2M) = 3M (3.000.000,00)
+      const projectedLabel = screen.getByText('Projected Savings');
+      const chip = projectedLabel.closest('.allocation-summary-chip');
+      expect(chip?.textContent).toContain('3.000.000,00');
+    });
+
+    // Can still add allocation for carried-over category in current cycle
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add/i }));
+    const select = screen.getByLabelText(/Category/i) as HTMLSelectElement;
+    expect(select.value).toBe('cat-2');
   });
 });

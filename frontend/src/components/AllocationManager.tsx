@@ -24,6 +24,7 @@ export const AllocationManager: React.FC = () => {
   const [summaryData, setSummaryData] = useState<AllocationSummary | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [targetDate, setTargetDate] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
@@ -35,11 +36,11 @@ export const AllocationManager: React.FC = () => {
   const [allocatedAmount, setAllocatedAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (date?: string) => {
     setLoading(true);
     setError('');
     try {
-      const [summary, cats] = await Promise.all([getCycleSummary(), listCategories()]);
+      const [summary, cats] = await Promise.all([getCycleSummary(date), listCategories()]);
       setCycleSummary(summary);
       setCategories(cats);
 
@@ -57,23 +58,47 @@ export const AllocationManager: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadData(targetDate || undefined);
+  }, [loadData, targetDate]);
+
+  const handlePrevCycle = () => {
+    if (!cycleSummary) return;
+    const start = new Date(cycleSummary.cycle.start_date + 'T00:00:00Z');
+    start.setUTCDate(start.getUTCDate() - 1);
+    setTargetDate(start.toISOString().split('T')[0]);
+  };
+
+  const handleNextCycle = () => {
+    if (!cycleSummary) return;
+    const end = new Date(cycleSummary.cycle.end_date + 'T00:00:00Z');
+    end.setUTCDate(end.getUTCDate() + 1);
+    setTargetDate(end.toISOString().split('T')[0]);
+  };
+
+  const handleCurrentCycle = () => {
+    setTargetDate('');
+  };
 
   const allocations = summaryData?.allocations || [];
   const totalIncome = summaryData?.total_income || 0;
   const totalAllocated = summaryData?.total_allocated || 0;
   const remainingIncome = summaryData?.remaining_income || 0;
+  const totalAccumulated = summaryData?.total_accumulated ?? totalAllocated;
+  const totalUsed = summaryData?.total_used ?? 0;
+  const totalAvailablePool = summaryData?.total_available_pool ?? (totalAccumulated - totalUsed);
 
-  // Buying Power & Budget Savings Intelligence
-  const budgetBuyingPower = Math.max(0, remainingIncome);
+  // Projected Savings = Total Income - (Budget Planned + Allocation)
   const totalPlannedBudget = budgets.reduce((sum, b) => sum + b.planned_amount, 0);
-  const projectedCycleSavings = budgetBuyingPower > totalPlannedBudget ? budgetBuyingPower - totalPlannedBudget : 0;
+  const projectedCycleSavings = totalIncome - (totalPlannedBudget + totalAllocated);
   const totalCycleSavings = totalAllocated + projectedCycleSavings;
 
-  // Categories already allocated for this cycle
-  const allocatedCategoryIDs = new Set(allocations.map((a) => a.category_id));
-  const availableCategories = categories.filter((c) => !allocatedCategoryIDs.has(c.id));
+  // Categories that already have an allocation row in the CURRENT cycle
+  const currentCycleAllocatedCategoryIDs = new Set(
+    allocations
+      .filter((a) => a.has_current_cycle_allocation !== false && Boolean(a.id))
+      .map((a) => a.category_id)
+  );
+  const availableCategories = categories.filter((c) => !currentCycleAllocatedCategoryIDs.has(c.id));
 
   const resetForm = () => {
     setShowForm(false);
@@ -115,7 +140,7 @@ export const AllocationManager: React.FC = () => {
       };
       await createAllocation(input);
       resetForm();
-      await loadData();
+      await loadData(targetDate || undefined);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create allocation');
     } finally {
@@ -146,7 +171,7 @@ export const AllocationManager: React.FC = () => {
     try {
       await updateAllocation(editingAllocation.id, { allocated_amount: amount });
       resetForm();
-      await loadData();
+      await loadData(targetDate || undefined);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to update allocation');
     } finally {
@@ -158,7 +183,7 @@ export const AllocationManager: React.FC = () => {
     if (!window.confirm('Are you sure you want to remove this allocation?')) return;
     try {
       await deleteAllocation(id);
-      await loadData();
+      await loadData(targetDate || undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete allocation');
     }
@@ -169,6 +194,12 @@ export const AllocationManager: React.FC = () => {
     setAllocatedAmount(formatNumberIDR(a.allocated_amount));
     setShowForm(true);
     setFormError('');
+  };
+
+  const startAllocateCarriedOver = (categoryId: string) => {
+    resetForm();
+    setSelectedCategoryID(categoryId);
+    setShowForm(true);
   };
 
   const pctAllocated = totalIncome > 0
@@ -195,21 +226,56 @@ export const AllocationManager: React.FC = () => {
         <div>
           <h2 className="section-title manager-card__title">🎯 Income Allocation</h2>
           <p className="section-subtitle manager-card__subtitle">
-            Distribute earned cycle income across designated purposes. Total allocations cannot exceed total income.
+            Distribute earned cycle income into cumulative savings pools that carry over across cycles and can be spent in transactions.
           </p>
+          {cycleSummary && (
+            <span className="allocation-cycle-label">
+              Cycle: {cycleSummary.cycle.start_date} — {cycleSummary.cycle.end_date}
+            </span>
+          )}
         </div>
-        {!showForm && (
-          <button
-            className="btn btn--primary btn-action-add btn--sm"
-            onClick={() => { resetForm(); setShowForm(true); }}
-            disabled={availableCategories.length === 0 || remainingIncome <= 0}
-            id="allocation-add-btn"
-            title={remainingIncome <= 0 ? 'No unallocated income remaining' : 'Add allocation'}
-          >
-            <Plus size={16} className="btn-icon-svg" />
-            <span>Add Allocation</span>
-          </button>
-        )}
+        <div className="allocation-header-actions">
+          <div className="allocation-cycle-nav">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={handlePrevCycle}
+              title="Previous cycle"
+            >
+              ← Prev
+            </button>
+            {targetDate && (
+              <button
+                type="button"
+                className="btn btn--outline btn--sm"
+                onClick={handleCurrentCycle}
+                title="Current cycle"
+              >
+                Current
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              onClick={handleNextCycle}
+              title="Next cycle"
+            >
+              Next →
+            </button>
+          </div>
+          {!showForm && (
+            <button
+              className="btn btn--primary btn-action-add btn--sm"
+              onClick={() => { resetForm(); setShowForm(true); }}
+              disabled={availableCategories.length === 0 || remainingIncome <= 0}
+              id="allocation-add-btn"
+              title={remainingIncome <= 0 ? 'No unallocated income remaining' : 'Add allocation'}
+            >
+              <Plus size={16} className="btn-icon-svg" />
+              <span>Add Allocation</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -232,22 +298,26 @@ export const AllocationManager: React.FC = () => {
           <span className="allocation-summary-chip__label">Remaining Unallocated</span>
           <span className="allocation-summary-chip__value">{fmtIDR(remainingIncome)}</span>
         </div>
-        {budgets.length > 0 && (
-          <>
-            <div className="allocation-summary-chip">
-              <span className="allocation-summary-chip__label">Budget Planned</span>
-              <span className="allocation-summary-chip__value">{fmtIDR(totalPlannedBudget)}</span>
-            </div>
-            <div className="allocation-summary-chip">
-              <span className="allocation-summary-chip__label">Projected Savings</span>
-              <span className="allocation-summary-chip__value text-success">+{fmtIDR(projectedCycleSavings)}</span>
-            </div>
-            <div className="allocation-summary-chip">
-              <span className="allocation-summary-chip__label">Total Cycle Savings</span>
-              <span className="allocation-summary-chip__value text-success">+{fmtIDR(totalCycleSavings)}</span>
-            </div>
-          </>
-        )}
+        <div className="allocation-summary-chip">
+          <span className="allocation-summary-chip__label">Budget Planned</span>
+          <span className="allocation-summary-chip__value">{fmtIDR(totalPlannedBudget)}</span>
+        </div>
+        <div className="allocation-summary-chip">
+          <span className="allocation-summary-chip__label">Projected Savings</span>
+          <span className={`allocation-summary-chip__value ${projectedCycleSavings >= 0 ? 'text-success' : 'text-danger'}`}>
+            {projectedCycleSavings >= 0 ? '+' : ''}{fmtIDR(projectedCycleSavings)}
+          </span>
+        </div>
+        <div className="allocation-summary-chip">
+          <span className="allocation-summary-chip__label">Total Cycle Savings</span>
+          <span className={`allocation-summary-chip__value ${totalCycleSavings >= 0 ? 'text-success' : 'text-danger'}`}>
+            {totalCycleSavings >= 0 ? '+' : ''}{fmtIDR(totalCycleSavings)}
+          </span>
+        </div>
+        <div className="allocation-summary-chip">
+          <span className="allocation-summary-chip__label">Available Allocation Pool</span>
+          <span className="allocation-summary-chip__value allocated">{fmtIDR(totalAvailablePool)}</span>
+        </div>
       </div>
 
       {/* Overall Distribution Progress Track */}
@@ -347,12 +417,16 @@ export const AllocationManager: React.FC = () => {
             const share = totalIncome > 0
               ? Math.round((a.allocated_amount / totalIncome) * 100)
               : 0;
+            const hasCurrentCycle = a.has_current_cycle_allocation !== false && Boolean(a.id);
+            const accumulated = a.accumulated_amount ?? a.allocated_amount;
+            const used = a.used_amount ?? 0;
+            const availableBalance = a.available_balance ?? a.allocated_amount;
 
             return (
               <div
-                key={a.id}
+                key={a.id || `carryover-${a.category_id}`}
                 className="allocation-card"
-                id={`allocation-${a.id}`}
+                id={`allocation-${a.id || a.category_id}`}
               >
                 <div className="allocation-card__header">
                   <span
@@ -364,32 +438,62 @@ export const AllocationManager: React.FC = () => {
                       {a.category_name || 'Unknown Category'}
                     </span>
                     <span className="allocation-card__share-badge">
-                      {share}% of cycle income
+                      {hasCurrentCycle ? `${share}% of cycle income` : 'Carried over from previous cycles'}
                     </span>
                   </div>
                   <div className="allocation-card__actions">
-                    <button
-                      className="btn-action btn-action--edit"
-                      onClick={() => startEdit(a)}
-                      title="Edit allocation"
-                      aria-label="Edit allocation"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      className="btn-action btn-action--danger"
-                      onClick={() => handleDelete(a.id)}
-                      title="Remove allocation"
-                      aria-label="Remove allocation"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    {hasCurrentCycle ? (
+                      <>
+                        <button
+                          className="btn-action btn-action--edit"
+                          onClick={() => startEdit(a)}
+                          title="Edit allocation"
+                          aria-label="Edit allocation"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          className="btn-action btn-action--danger"
+                          onClick={() => handleDelete(a.id)}
+                          title="Remove allocation"
+                          aria-label="Remove allocation"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </>
+                    ) : (
+                      remainingIncome > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn--outline btn--sm"
+                          onClick={() => startAllocateCarriedOver(a.category_id)}
+                          title="Add allocation for this cycle"
+                        >
+                          + Add
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
 
                 <div className="allocation-card__amount">
-                  <span className="allocation-card__amount-label">Allocated Amount</span>
-                  <span className="allocation-card__amount-value">{fmtIDR(a.allocated_amount)}</span>
+                  <span className="allocation-card__amount-label">Available Balance</span>
+                  <span className="allocation-card__amount-value text-success">{fmtIDR(availableBalance)}</span>
+                </div>
+
+                <div className="allocation-card__breakdown">
+                  <div className="allocation-card__breakdown-row">
+                    <span>This Cycle</span>
+                    <span>{fmtIDR(a.allocated_amount)}</span>
+                  </div>
+                  <div className="allocation-card__breakdown-row">
+                    <span>Total Accumulated</span>
+                    <span>{fmtIDR(accumulated)}</span>
+                  </div>
+                  <div className="allocation-card__breakdown-row">
+                    <span>Used in Transactions</span>
+                    <span>-{fmtIDR(used)}</span>
+                  </div>
                 </div>
               </div>
             );

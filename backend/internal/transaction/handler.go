@@ -56,8 +56,11 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 			errors.Is(err, ErrMissingAccount),
 			errors.Is(err, ErrMissingDestAccount),
 			errors.Is(err, ErrSameAccountTransfer),
-			errors.Is(err, ErrTransferDestinationSet):
+			errors.Is(err, ErrTransferDestinationSet),
+			errors.Is(err, ErrAllocationOnlyForExpense):
 			respondError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrInsufficientAllocationBalance):
+			respondError(w, http.StatusUnprocessableEntity, err.Error())
 		case errors.Is(err, ErrAccountNotFound),
 			errors.Is(err, ErrCategoryNotFound):
 			respondError(w, http.StatusNotFound, err.Error())
@@ -185,10 +188,14 @@ func (h *Handler) UpdateTransaction(w http.ResponseWriter, r *http.Request) {
 			errors.Is(err, ErrMissingAccount),
 			errors.Is(err, ErrMissingDestAccount),
 			errors.Is(err, ErrSameAccountTransfer),
-			errors.Is(err, ErrTransferDestinationSet):
+			errors.Is(err, ErrTransferDestinationSet),
+			errors.Is(err, ErrAllocationOnlyForExpense):
 			respondError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrInsufficientAllocationBalance):
+			respondError(w, http.StatusUnprocessableEntity, err.Error())
 		case errors.Is(err, ErrTransactionNotFound),
-			errors.Is(err, ErrAccountNotFound):
+			errors.Is(err, ErrAccountNotFound),
+			errors.Is(err, ErrCategoryNotFound):
 			respondError(w, http.StatusNotFound, err.Error())
 		default:
 			respondError(w, http.StatusInternalServerError, "failed to update transaction")

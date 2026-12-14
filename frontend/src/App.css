@@ -1018,7 +1018,7 @@ select.filter-select option {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
-  animation: fadeInUp 0.35s ease-out both;
+  animation: fadeIn 0.35s ease-out;
 }
 
 /* Legacy fallback classes to ensure backward compatibility */
@@ -2921,6 +2921,69 @@ select.filter-select option {
   color: var(--color-text-primary);
 }
 
+.allocation-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.allocation-cycle-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.allocation-cycle-label {
+  display: inline-block;
+  margin-top: 0.375rem;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.allocation-card__breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.allocation-card__breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.allocation-card__breakdown-row span:last-child {
+  font-family: var(--font-family-mono, monospace);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.td-category-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.allocation-used-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  border-radius: var(--radius-full);
+  padding: 0.125rem 0.5rem;
+}
+
 /* ── Dashboard Overview Module ──────────────────────────────────── */
 
 .dashboard-overview-container {
@@ -3951,13 +4014,15 @@ select.filter-select option {
   left: 0;
   right: 0;
   bottom: 0;
+  inset: 0;
   background: rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  overflow-y: auto;
+  z-index: 10000;
   padding: var(--space-4);
   animation: fadeIn 0.2s ease-out;
 }
@@ -3973,6 +4038,7 @@ select.filter-select option {
   max-height: 90vh;
   overflow-y: auto;
   width: 100%;
+  margin: auto;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 24px 60px -8px rgba(0, 0, 0, 0.75);
   text-align: left;
   position: relative;

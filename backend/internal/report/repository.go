@@ -86,6 +86,7 @@ func (r *PostgresRepository) GetBudgetVsActual(ctx context.Context, userID uuid.
 			FROM transactions
 			WHERE user_id = $1
 			  AND type = 'EXPENSE'
+			  AND allocation_category_id IS NULL
 			  AND transaction_date >= $2
 			  AND transaction_date <= $3
 			  AND deleted_at IS NULL

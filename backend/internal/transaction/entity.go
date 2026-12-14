@@ -35,6 +35,7 @@ type Transaction struct {
 	AccountID            uuid.UUID  `json:"account_id"`
 	DestinationAccountID *uuid.UUID `json:"destination_account_id,omitempty"`
 	CategoryID           *uuid.UUID `json:"category_id,omitempty"`
+	AllocationCategoryID *uuid.UUID `json:"allocation_category_id,omitempty"`
 	Type                 Type       `json:"type"`
 	Amount               int64      `json:"amount"` // In cents
 	FormattedAmount      string     `json:"formatted_amount,omitempty"`
@@ -45,11 +46,14 @@ type Transaction struct {
 	DeletedAt            *time.Time `json:"deleted_at,omitempty"`
 
 	// Joined fields for display
-	AccountName            string `json:"account_name,omitempty"`
-	DestinationAccountName string `json:"destination_account_name,omitempty"`
-	CategoryName           string `json:"category_name,omitempty"`
-	CategoryColor          string `json:"category_color,omitempty"`
-	CategoryIcon           string `json:"category_icon,omitempty"`
+	AccountName             string `json:"account_name,omitempty"`
+	DestinationAccountName  string `json:"destination_account_name,omitempty"`
+	CategoryName            string `json:"category_name,omitempty"`
+	CategoryColor           string `json:"category_color,omitempty"`
+	CategoryIcon            string `json:"category_icon,omitempty"`
+	AllocationCategoryName  string `json:"allocation_category_name,omitempty"`
+	AllocationCategoryColor string `json:"allocation_category_color,omitempty"`
+	AllocationCategoryIcon  string `json:"allocation_category_icon,omitempty"`
 }
 
 // CreateTransactionRequest defines payload for creating a transaction.
@@ -57,6 +61,7 @@ type CreateTransactionRequest struct {
 	AccountID            uuid.UUID   `json:"account_id"`
 	DestinationAccountID *uuid.UUID  `json:"destination_account_id,omitempty"`
 	CategoryID           *uuid.UUID  `json:"category_id,omitempty"`
+	AllocationCategoryID *uuid.UUID  `json:"allocation_category_id,omitempty"`
 	Type                 Type        `json:"type"`
 	Amount               money.Cents `json:"amount"`
 	TransactionDate      string      `json:"transaction_date"` // YYYY-MM-DD
@@ -68,6 +73,7 @@ type UpdateTransactionRequest struct {
 	AccountID            uuid.UUID   `json:"account_id"`
 	DestinationAccountID *uuid.UUID  `json:"destination_account_id,omitempty"`
 	CategoryID           *uuid.UUID  `json:"category_id,omitempty"`
+	AllocationCategoryID *uuid.UUID  `json:"allocation_category_id,omitempty"`
 	Type                 Type        `json:"type"`
 	Amount               money.Cents `json:"amount"`
 	TransactionDate      string      `json:"transaction_date"`
@@ -94,6 +100,8 @@ var (
 	ErrTransferDestinationSet  = errors.New("destination_account_id should not be set for income or expense transactions")
 	ErrTransactionNotFound     = errors.New("transaction not found")
 	ErrInsufficientBalance     = errors.New("insufficient balance in source account")
-	ErrAccountNotFound         = errors.New("specified account does not exist or does not belong to user")
-	ErrCategoryNotFound        = errors.New("specified category does not exist or does not belong to user")
+	ErrAccountNotFound               = errors.New("specified account does not exist or does not belong to user")
+	ErrCategoryNotFound              = errors.New("specified category does not exist or does not belong to user")
+	ErrAllocationOnlyForExpense      = errors.New("allocation funds can only be used for EXPENSE transactions")
+	ErrInsufficientAllocationBalance = errors.New("insufficient available balance in the selected allocation")
 )

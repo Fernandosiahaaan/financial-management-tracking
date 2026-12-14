@@ -1,16 +1,18 @@
 package auth
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
 func TestHashPassword_Success(t *testing.T) {
-	password := "SecretPass123!"
+	password := "test1234567890"
 	hash, err := HashPassword(password)
 	if err != nil {
 		t.Fatalf("unexpected error hashing password: %v", err)
 	}
+	fmt.Println("hash = ", hash)
 
 	if hash == "" {
 		t.Fatal("expected non-empty hash")

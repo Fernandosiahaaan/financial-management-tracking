@@ -255,3 +255,65 @@ func TestTransactionService_ListFilterValidation(t *testing.T) {
 		t.Fatal("expected empty slice, got nil")
 	}
 }
+
+func TestTransactionService_AllocationValidation(t *testing.T) {
+	repo := &mockRepository{}
+	svc := NewService(repo)
+	ctx := context.Background()
+	userID := uuid.New()
+	accID := uuid.New()
+	destID := uuid.New()
+	allocCatID := uuid.New()
+
+	// Reject allocation_category_id on INCOME
+	_, err := svc.CreateTransaction(ctx, userID, CreateTransactionRequest{
+		AccountID:            accID,
+		AllocationCategoryID: &allocCatID,
+		Type:                 TypeIncome,
+		Amount:               50000,
+		TransactionDate:      "2026-10-05",
+	})
+	if err != ErrAllocationOnlyForExpense {
+		t.Fatalf("expected ErrAllocationOnlyForExpense for INCOME, got %v", err)
+	}
+
+	// Reject allocation_category_id on TRANSFER
+	_, err = svc.CreateTransaction(ctx, userID, CreateTransactionRequest{
+		AccountID:            accID,
+		DestinationAccountID: &destID,
+		AllocationCategoryID: &allocCatID,
+		Type:                 TypeTransfer,
+		Amount:               50000,
+		TransactionDate:      "2026-10-05",
+	})
+	if err != ErrAllocationOnlyForExpense {
+		t.Fatalf("expected ErrAllocationOnlyForExpense for TRANSFER, got %v", err)
+	}
+
+	// Allow allocation_category_id on EXPENSE
+	tx, err := svc.CreateTransaction(ctx, userID, CreateTransactionRequest{
+		AccountID:            accID,
+		AllocationCategoryID: &allocCatID,
+		Type:                 TypeExpense,
+		Amount:               50000,
+		TransactionDate:      "2026-10-05",
+	})
+	if err != nil {
+		t.Fatalf("expected no error for EXPENSE with allocation, got %v", err)
+	}
+	if tx.AllocationCategoryID == nil || *tx.AllocationCategoryID != allocCatID {
+		t.Fatalf("expected allocation_category_id %s, got %v", allocCatID, tx.AllocationCategoryID)
+	}
+
+	// Reject allocation_category_id on UpdateTransaction if type is INCOME
+	_, err = svc.UpdateTransaction(ctx, userID, uuid.New(), UpdateTransactionRequest{
+		AccountID:            accID,
+		AllocationCategoryID: &allocCatID,
+		Type:                 TypeIncome,
+		Amount:               50000,
+		TransactionDate:      "2026-10-05",
+	})
+	if err != ErrAllocationOnlyForExpense {
+		t.Fatalf("expected ErrAllocationOnlyForExpense on update, got %v", err)
+	}
+}

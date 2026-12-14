@@ -9,6 +9,7 @@ export interface Transaction {
   account_id: string;
   destination_account_id?: string;
   category_id?: string;
+  allocation_category_id?: string;
   type: TransactionType;
   amount: number;
   formatted_amount?: string;
@@ -23,12 +24,16 @@ export interface Transaction {
   category_name?: string;
   category_color?: string;
   category_icon?: string;
+  allocation_category_name?: string;
+  allocation_category_color?: string;
+  allocation_category_icon?: string;
 }
 
 export interface CreateTransactionInput {
   account_id: string;
   destination_account_id?: string;
   category_id?: string;
+  allocation_category_id?: string;
   type: TransactionType;
   amount: number;
   transaction_date: string;
@@ -39,6 +44,7 @@ export interface UpdateTransactionInput {
   account_id: string;
   destination_account_id?: string;
   category_id?: string;
+  allocation_category_id?: string;
   type: TransactionType;
   amount: number;
   transaction_date: string;

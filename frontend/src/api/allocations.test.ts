@@ -105,4 +105,29 @@ describe('Allocations API client', () => {
 
     await expect(allocationsApi.deleteAllocation('alloc-1')).resolves.toBeUndefined();
   });
+
+  it('listAllocationPools fetches cumulative allocation pools', async () => {
+    const mockPools: allocationsApi.AllocationPool[] = [
+      {
+        category_id: 'cat-1',
+        category_name: 'Liburan',
+        accumulated_amount: 5000000,
+        used_amount: 1000000,
+        available_balance: 4000000,
+      },
+    ];
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: mockPools }),
+    });
+
+    const result = await allocationsApi.listAllocationPools();
+    expect(result).toEqual(mockPools);
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/allocations/pools'),
+      expect.any(Object)
+    );
+  });
 });

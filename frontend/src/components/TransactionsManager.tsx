@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   type Transaction,
   type TransactionType,
@@ -9,6 +10,7 @@ import {
 } from '../api/transactions';
 import { type Account, listAccounts } from '../api/accounts';
 import { type Category, listCategories } from '../api/categories';
+import { type AllocationPool, listAllocationPools } from '../api/allocations';
 import { formatRupiah, formatNumberIDR, parseRupiahToCents, formatCurrencyInput } from '../utils/currency';
 import { usePrivacy } from '../context/PrivacyContext';
 import { PrivacyToggle } from './PrivacyToggle';
@@ -23,6 +25,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [allocationPools, setAllocationPools] = useState<AllocationPool[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +44,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   const [formAccountId, setFormAccountId] = useState('');
   const [formDestAccountId, setFormDestAccountId] = useState('');
   const [formCategoryId, setFormCategoryId] = useState('');
+  const [formAllocationCategoryId, setFormAllocationCategoryId] = useState('');
   const [formAmount, setFormAmount] = useState('');
   const [formDate, setFormDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [formDescription, setFormDescription] = useState('');
@@ -52,15 +56,17 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
       setLoading(true);
       setError(null);
 
-      const [txs, accs, cats] = await Promise.all([
+      const [txs, accs, cats, pools] = await Promise.all([
         listTransactions(),
         listAccounts(),
         listCategories(),
+        listAllocationPools().catch(() => []),
       ]);
 
       setTransactions(txs);
       setAccounts(accs);
       setCategories(cats);
+      setAllocationPools(pools);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load transaction data');
     } finally {
@@ -104,6 +110,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
     setFormAccountId(accounts[0]?.id || '');
     setFormDestAccountId(accounts.length > 1 ? accounts[1]?.id : '');
     setFormCategoryId('');
+    setFormAllocationCategoryId('');
     setFormAmount('');
     setFormDate(new Date().toISOString().split('T')[0]);
     setFormDescription('');
@@ -117,6 +124,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
     setFormAccountId(tx.account_id);
     setFormDestAccountId(tx.destination_account_id || '');
     setFormCategoryId(tx.category_id || '');
+    setFormAllocationCategoryId(tx.allocation_category_id || '');
     setFormAmount(formatNumberIDR(tx.amount));
     setFormDate(tx.transaction_date);
     setFormDescription(tx.description || '');
@@ -171,6 +179,18 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
       return;
     }
 
+    if (formType === 'EXPENSE' && formAllocationCategoryId) {
+      const selectedPool = selectableAllocationPools.find(
+        (p) => p.category_id === formAllocationCategoryId
+      );
+      if (selectedPool && amountNum > selectedPool.effectiveAvailable) {
+        setFormError(
+          `Amount exceeds available balance in ${selectedPool.category_name} allocation (${formatRupiah(selectedPool.effectiveAvailable)})`
+        );
+        return;
+      }
+    }
+
     try {
       setIsSubmitting(true);
       if (editingTx) {
@@ -178,6 +198,8 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
           account_id: formAccountId,
           destination_account_id: formType === 'TRANSFER' ? formDestAccountId : undefined,
           category_id: formType !== 'TRANSFER' && formCategoryId ? formCategoryId : undefined,
+          allocation_category_id:
+            formType === 'EXPENSE' && formAllocationCategoryId ? formAllocationCategoryId : undefined,
           type: formType,
           amount: amountNum,
           transaction_date: formDate,
@@ -188,6 +210,8 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
           account_id: formAccountId,
           destination_account_id: formType === 'TRANSFER' ? formDestAccountId : undefined,
           category_id: formType !== 'TRANSFER' && formCategoryId ? formCategoryId : undefined,
+          allocation_category_id:
+            formType === 'EXPENSE' && formAllocationCategoryId ? formAllocationCategoryId : undefined,
           type: formType,
           amount: amountNum,
           transaction_date: formDate,
@@ -242,6 +266,28 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
     if (formType === 'TRANSFER') return [];
     return categories.filter((c) => c.type === formType);
   }, [categories, formType]);
+
+  // Cumulative allocation pools available for EXPENSE transactions
+  const selectableAllocationPools = useMemo(() => {
+    return allocationPools
+      .map((pool) => {
+        const ownPreviousAmount =
+          editingTx &&
+          editingTx.type === 'EXPENSE' &&
+          editingTx.allocation_category_id === pool.category_id
+            ? editingTx.amount
+            : 0;
+        return {
+          ...pool,
+          effectiveAvailable: pool.available_balance + ownPreviousAmount,
+        };
+      })
+      .filter(
+        (pool) =>
+          pool.effectiveAvailable > 0 ||
+          (editingTx && editingTx.allocation_category_id === pool.category_id)
+      );
+  }, [allocationPools, editingTx]);
 
   return (
     <div className="transactions-manager">
@@ -406,19 +452,26 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
                       )}
                     </td>
                     <td className="td-category">
-                      {tx.category_name ? (
-                        <span className="category-pill">
-                          {tx.category_color && (
-                            <span
-                              className="cat-dot"
-                              style={{ backgroundColor: tx.category_color }}
-                            />
-                          )}
-                          {tx.category_name}
-                        </span>
-                      ) : (
-                        <span className="text-muted">—</span>
-                      )}
+                      <div className="td-category-stack">
+                        {tx.category_name ? (
+                          <span className="category-pill">
+                            {tx.category_color && (
+                              <span
+                                className="cat-dot"
+                                style={{ backgroundColor: tx.category_color }}
+                              />
+                            )}
+                            {tx.category_name}
+                          </span>
+                        ) : (
+                          !tx.allocation_category_name && <span className="text-muted">—</span>
+                        )}
+                        {tx.allocation_category_name && (
+                          <span className="allocation-used-badge" title="Funded from cumulative allocation pool">
+                            🎯 Allocation: {tx.allocation_category_name}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="td-desc">{tx.description || <span className="text-muted">—</span>}</td>
                     <td className={`td-amount ${tx.type.toLowerCase()}`}>
@@ -453,16 +506,18 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
       )}
 
       {/* Record/Edit Transaction Modal */}
-      {isModalOpen && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) handleCloseModal();
-          }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-tx-title"
-        >
+      {isModalOpen &&
+        (() => {
+          const modalContent = (
+            <div
+              className="modal-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) handleCloseModal();
+              }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="modal-tx-title"
+            >
           <div className="modal-card">
             <div className="modal-header">
               <div className="modal-header-title">
@@ -508,6 +563,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
                   onClick={() => {
                     setFormType('INCOME');
                     setFormCategoryId('');
+                    setFormAllocationCategoryId('');
                   }}
                 >
                   <ArrowUpRight size={15} />
@@ -519,6 +575,7 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
                   onClick={() => {
                     setFormType('TRANSFER');
                     setFormCategoryId('');
+                    setFormAllocationCategoryId('');
                   }}
                 >
                   <ArrowLeftRight size={15} />
@@ -594,6 +651,35 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
                 </div>
               )}
 
+              {/* Use Allocation Fund (EXPENSE only) */}
+              {formType === 'EXPENSE' && selectableAllocationPools.length > 0 && (
+                <div className="form-group">
+                  <label htmlFor="tx-allocation">Use Allocation Fund (Optional)</label>
+                  <select
+                    id="tx-allocation"
+                    className="form-select"
+                    value={formAllocationCategoryId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setFormAllocationCategoryId(nextId);
+                      if (nextId && !formCategoryId && availableCategories.some((c) => c.id === nextId)) {
+                        setFormCategoryId(nextId);
+                      }
+                    }}
+                  >
+                    <option value="">Regular Expense / Monthly Budget (No Allocation)</option>
+                    {selectableAllocationPools.map((pool) => (
+                      <option key={pool.category_id} value={pool.category_id}>
+                        {pool.category_name} (Available: {formatRupiah(pool.effectiveAvailable)})
+                      </option>
+                    ))}
+                  </select>
+                  <small className="help-text">
+                    Uses saved allocation balance from current &amp; past cycles without consuming your monthly category budget.
+                  </small>
+                </div>
+              )}
+
               {/* Amount */}
               <div className="form-group">
                 <label htmlFor="tx-amount">Amount (IDR) *</label>
@@ -661,7 +747,11 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
             </form>
           </div>
         </div>
-      )}
+          );
+          return typeof document !== 'undefined'
+            ? createPortal(modalContent, document.body)
+            : modalContent;
+        })()}
     </div>
   );
 };

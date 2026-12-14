@@ -10,8 +10,13 @@ import (
 // mockRepository implements Repository for testing.
 type mockRepository struct {
 	allocations      []Allocation
+	pools            []AllocationPool
 	totalAllocated   int64
 	cycleIncome      int64
+	poolAccumulated  int64
+	poolUsed         int64
+	summaryAccum     int64
+	summaryUsed      int64
 	categoryExists   bool
 	createErr        error
 	listErr          error
@@ -21,6 +26,7 @@ type mockRepository struct {
 	totalErr         error
 	incomeErr        error
 	categoryCheckErr error
+	poolErr          error
 }
 
 func (m *mockRepository) Create(_ context.Context, a Allocation) (*Allocation, error) {
@@ -94,6 +100,27 @@ func (m *mockRepository) CategoryBelongsToUser(_ context.Context, _, _ uuid.UUID
 		return false, m.categoryCheckErr
 	}
 	return m.categoryExists, nil
+}
+
+func (m *mockRepository) GetCategoryPoolTotals(_ context.Context, _, _ uuid.UUID, _ string) (int64, int64, error) {
+	if m.poolErr != nil {
+		return 0, 0, m.poolErr
+	}
+	return m.poolAccumulated, m.poolUsed, nil
+}
+
+func (m *mockRepository) GetSummaryPoolTotals(_ context.Context, _ uuid.UUID, _ string) (int64, int64, error) {
+	if m.poolErr != nil {
+		return 0, 0, m.poolErr
+	}
+	return m.summaryAccum, m.summaryUsed, nil
+}
+
+func (m *mockRepository) ListPools(_ context.Context, _ uuid.UUID) ([]AllocationPool, error) {
+	if m.poolErr != nil {
+		return nil, m.poolErr
+	}
+	return m.pools, nil
 }
 
 func TestCreateAllocation_Valid(t *testing.T) {
@@ -323,5 +350,104 @@ func TestCreateAllocation_ZeroAmountWithZeroIncome(t *testing.T) {
 	}
 	if a.AllocatedAmount != 0 {
 		t.Errorf("expected 0, got %d", a.AllocatedAmount)
+	}
+}
+
+func TestUpdateAllocation_BelowUsedAmountFails(t *testing.T) {
+	allocID := uuid.New()
+	catID := uuid.New()
+	repo := &mockRepository{
+		categoryExists:  true,
+		cycleIncome:     10000000,
+		totalAllocated:  0,
+		poolAccumulated: 5000000, // 3M from previous cycle + 2M current cycle
+		poolUsed:        4000000, // 4M already spent in transactions
+		allocations: []Allocation{
+			{ID: allocID, CategoryID: catID, CycleStart: "2026-11-01", CycleEnd: "2026-11-30", AllocatedAmount: 2000000},
+		},
+	}
+	svc := NewService(repo)
+
+	// Trying to lower current cycle from 2M to 500k -> 5M - 2M + 0.5M = 3.5M < 4M used
+	_, err := svc.UpdateAllocation(context.Background(), uuid.New(), allocID, UpdateAllocationInput{AllocatedAmount: 500000})
+	if err != ErrAllocationInsufficientForUsed {
+		t.Errorf("expected ErrAllocationInsufficientForUsed, got %v", err)
+	}
+}
+
+func TestDeleteAllocation_AlreadyUsedFails(t *testing.T) {
+	allocID := uuid.New()
+	catID := uuid.New()
+	repo := &mockRepository{
+		poolAccumulated: 3000000,
+		poolUsed:        2500000,
+		allocations: []Allocation{
+			{ID: allocID, CategoryID: catID, CycleStart: "2026-11-01", CycleEnd: "2026-11-30", AllocatedAmount: 2000000},
+		},
+	}
+	svc := NewService(repo)
+
+	// Deleting 2M leaves 1M < 2.5M used
+	err := svc.DeleteAllocation(context.Background(), uuid.New(), allocID)
+	if err != ErrAllocationInsufficientForUsed {
+		t.Errorf("expected ErrAllocationInsufficientForUsed, got %v", err)
+	}
+}
+
+func TestListAllocations_IncludesCumulativeTotals(t *testing.T) {
+	catID := uuid.New()
+	repo := &mockRepository{
+		cycleIncome:    10000000,
+		totalAllocated: 1500000,
+		summaryAccum:   4500000,
+		summaryUsed:    1000000,
+		allocations: []Allocation{
+			{
+				ID:                        uuid.New(),
+				CategoryID:                catID,
+				AllocatedAmount:           1500000,
+				AccumulatedAmount:         4500000,
+				UsedAmount:                1000000,
+				AvailableBalance:          3500000,
+				HasCurrentCycleAllocation: true,
+			},
+		},
+	}
+	svc := NewService(repo)
+
+	summary, err := svc.ListAllocations(context.Background(), uuid.New(), "2026-11-01", "2026-11-30")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if summary.TotalAccumulated != 4500000 {
+		t.Errorf("expected TotalAccumulated 4500000, got %d", summary.TotalAccumulated)
+	}
+	if summary.TotalUsed != 1000000 {
+		t.Errorf("expected TotalUsed 1000000, got %d", summary.TotalUsed)
+	}
+	if summary.TotalAvailablePool != 3500000 {
+		t.Errorf("expected TotalAvailablePool 3500000, got %d", summary.TotalAvailablePool)
+	}
+}
+
+func TestListPools(t *testing.T) {
+	repo := &mockRepository{
+		pools: []AllocationPool{
+			{
+				CategoryID:        uuid.New(),
+				CategoryName:      "Liburan",
+				AccumulatedAmount: 5000000,
+				UsedAmount:        1500000,
+				AvailableBalance:  3500000,
+			},
+		},
+	}
+	svc := NewService(repo)
+	pools, err := svc.ListPools(context.Background(), uuid.New())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pools) != 1 || pools[0].AvailableBalance != 3500000 || pools[0].FormattedAvailableBalance == "" {
+		t.Errorf("unexpected pools output: %+v", pools)
 	}
 }

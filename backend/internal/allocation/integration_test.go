@@ -229,4 +229,86 @@ func TestAllocationAPI_Integration(t *testing.T) {
 	if delResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("expected 204 No Content, got %d", delResp.StatusCode)
 	}
+
+	// 9. Cumulative Carry-Over Across Cycles + Usage in Expense Transaction
+	// Cycle 1 (Oct): Allocate 2,000,000 to cat2
+	c1Payload, _ := json.Marshal(allocation.CreateAllocationInput{
+		CategoryID:      cat2.ID,
+		CycleStart:      "2026-10-01",
+		CycleEnd:        "2026-10-31",
+		AllocatedAmount: 2000000,
+	})
+	c1Req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/allocations", bytes.NewBuffer(c1Payload))
+	c1Req.Header.Set("Authorization", "Bearer "+token)
+	c1Req.Header.Set("Content-Type", "application/json")
+	c1Resp, err := http.DefaultClient.Do(c1Req)
+	if err != nil || c1Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("failed to create cycle 1 allocation: err=%v, status=%v", err, c1Resp)
+	}
+	c1Resp.Body.Close()
+
+	// Cycle 2 (Nov): Record income and add 1,500,000 to cat2 -> accumulated should be 3,500,000
+	_, err = txSvc.CreateTransaction(ctx, userID, transaction.CreateTransactionRequest{
+		AccountID:       acc.ID,
+		Type:            transaction.TypeIncome,
+		Amount:          5000000,
+		TransactionDate: "2026-11-02",
+		Description:     "November Salary",
+	})
+	if err != nil {
+		t.Fatalf("failed to record nov income: %v", err)
+	}
+
+	c2Payload, _ := json.Marshal(allocation.CreateAllocationInput{
+		CategoryID:      cat2.ID,
+		CycleStart:      "2026-11-01",
+		CycleEnd:        "2026-11-30",
+		AllocatedAmount: 1500000,
+	})
+	c2Req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/allocations", bytes.NewBuffer(c2Payload))
+	c2Req.Header.Set("Authorization", "Bearer "+token)
+	c2Req.Header.Set("Content-Type", "application/json")
+	c2Resp, err := http.DefaultClient.Do(c2Req)
+	if err != nil || c2Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("failed to create cycle 2 allocation: err=%v, status=%v", err, c2Resp)
+	}
+	c2Resp.Body.Close()
+
+	// Spend 2,500,000 in Cycle 3 (Dec) from cat2 allocation even with 0 Dec allocation
+	_, err = txSvc.CreateTransaction(ctx, userID, transaction.CreateTransactionRequest{
+		AccountID:            acc.ID,
+		CategoryID:           &cat2.ID,
+		AllocationCategoryID: &cat2.ID,
+		Type:                 transaction.TypeExpense,
+		Amount:               2500000,
+		TransactionDate:      "2026-12-05",
+		Description:          "Used accumulated savings",
+	})
+	if err != nil {
+		t.Fatalf("failed to spend from cumulative allocation: %v", err)
+	}
+
+	// List Cycle 3 (Dec): cat2 should carry over with 0 allocated in Dec, 3.5M accumulated, 2.5M used, 1M available
+	decReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/allocations?cycle_start=2026-12-01&cycle_end=2026-12-31", nil)
+	decReq.Header.Set("Authorization", "Bearer "+token)
+	decResp, err := http.DefaultClient.Do(decReq)
+	if err != nil || decResp.StatusCode != http.StatusOK {
+		t.Fatalf("failed to list dec allocations: err=%v", err)
+	}
+	defer decResp.Body.Close()
+
+	var decEnv APIEnvelope
+	_ = json.NewDecoder(decResp.Body).Decode(&decEnv)
+	var decSummary allocation.AllocationSummary
+	_ = json.Unmarshal(decEnv.Data, &decSummary)
+
+	if len(decSummary.Allocations) != 1 {
+		t.Fatalf("expected 1 carried-over allocation in Dec, got %d", len(decSummary.Allocations))
+	}
+	if decSummary.Allocations[0].AccumulatedAmount != 3500000 || decSummary.Allocations[0].UsedAmount != 2500000 || decSummary.Allocations[0].AvailableBalance != 1000000 {
+		t.Errorf("unexpected cumulative allocation in Dec: %+v", decSummary.Allocations[0])
+	}
+	if decSummary.TotalAvailablePool != 1000000 {
+		t.Errorf("expected TotalAvailablePool 1000000, got %d", decSummary.TotalAvailablePool)
+	}
 }

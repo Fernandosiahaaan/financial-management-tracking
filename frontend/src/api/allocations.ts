@@ -8,6 +8,10 @@ export interface Allocation {
   cycle_start: string;
   cycle_end: string;
   allocated_amount: number;
+  accumulated_amount?: number;
+  used_amount?: number;
+  available_balance?: number;
+  has_current_cycle_allocation?: boolean;
   category_name?: string;
   category_icon?: string;
   category_color?: string;
@@ -21,6 +25,19 @@ export interface AllocationSummary {
   total_income: number;
   remaining_income: number;
   budget_buying_power?: number;
+  total_accumulated?: number;
+  total_used?: number;
+  total_available_pool?: number;
+}
+
+export interface AllocationPool {
+  category_id: string;
+  category_name: string;
+  category_icon?: string;
+  category_color?: string;
+  accumulated_amount: number;
+  used_amount: number;
+  available_balance: number;
 }
 
 export interface CreateAllocationInput {
@@ -72,6 +89,15 @@ export async function listAllocations(cycleStart: string, cycleEnd: string): Pro
     throw new Error(json.message || 'Failed to list allocations');
   }
   return json.data;
+}
+
+export async function listAllocationPools(): Promise<AllocationPool[]> {
+  const res = await authFetch('/api/v1/allocations/pools');
+  const json = await res.json();
+  if (!res.ok || !json.success) {
+    throw new Error(json.message || 'Failed to list allocation pools');
+  }
+  return json.data || [];
 }
 
 export async function getAllocation(id: string): Promise<Allocation> {
