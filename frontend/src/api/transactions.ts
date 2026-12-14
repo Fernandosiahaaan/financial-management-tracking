@@ -56,6 +56,11 @@ export interface TransactionFilter {
   end_date?: string;
   type?: TransactionType;
   account_id?: string;
+  category_id?: string;
+  no_category?: boolean;
+  allocation_category_id?: string;
+  allocation_only?: boolean;
+  no_allocation?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -84,6 +89,11 @@ export async function listTransactions(filter?: TransactionFilter): Promise<Tran
   if (filter?.end_date) params.append('end_date', filter.end_date);
   if (filter?.type) params.append('type', filter.type);
   if (filter?.account_id) params.append('account_id', filter.account_id);
+  if (filter?.category_id) params.append('category_id', filter.category_id);
+  if (filter?.no_category) params.append('no_category', 'true');
+  if (filter?.allocation_category_id) params.append('allocation_category_id', filter.allocation_category_id);
+  if (filter?.allocation_only) params.append('allocation_only', 'true');
+  if (filter?.no_allocation) params.append('no_allocation', 'true');
   if (filter?.limit) params.append('limit', filter.limit.toString());
   if (filter?.offset) params.append('offset', filter.offset.toString());
 

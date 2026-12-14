@@ -257,6 +257,24 @@ func (r *PostgresRepository) List(ctx context.Context, userID uuid.UUID, filter 
 		paramIdx++
 	}
 
+	if filter.NoCategory {
+		query += " AND t.category_id IS NULL"
+	} else if filter.CategoryID != nil {
+		query += fmt.Sprintf(" AND t.category_id = $%d", paramIdx)
+		args = append(args, *filter.CategoryID)
+		paramIdx++
+	}
+
+	if filter.NoAllocation {
+		query += " AND t.allocation_category_id IS NULL"
+	} else if filter.OnlyAllocation {
+		query += " AND t.allocation_category_id IS NOT NULL"
+	} else if filter.AllocationCategoryID != nil {
+		query += fmt.Sprintf(" AND t.allocation_category_id = $%d", paramIdx)
+		args = append(args, *filter.AllocationCategoryID)
+		paramIdx++
+	}
+
 	query += " ORDER BY t.transaction_date DESC, t.created_at DESC"
 
 	limit := 50

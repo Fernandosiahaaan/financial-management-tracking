@@ -105,4 +105,41 @@ describe('Transactions API client', () => {
 
     await expect(transactionsApi.deleteTransaction('tx-1')).resolves.toBeUndefined();
   });
+
+  it('listTransactions appends category_id, allocation_category_id, and allocation_only filters', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: [] }),
+    });
+
+    await transactionsApi.listTransactions({
+      category_id: 'cat-1',
+      no_category: true,
+      allocation_category_id: 'alloc-cat-2',
+      allocation_only: true,
+      no_allocation: true,
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('category_id=cat-1'),
+      expect.any(Object)
+    );
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('no_category=true'),
+      expect.any(Object)
+    );
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('allocation_category_id=alloc-cat-2'),
+      expect.any(Object)
+    );
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('allocation_only=true'),
+      expect.any(Object)
+    );
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('no_allocation=true'),
+      expect.any(Object)
+    );
+  });
 });

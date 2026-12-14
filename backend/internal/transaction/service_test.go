@@ -317,3 +317,43 @@ func TestTransactionService_AllocationValidation(t *testing.T) {
 		t.Fatalf("expected ErrAllocationOnlyForExpense on update, got %v", err)
 	}
 }
+
+func TestTransactionService_CategoryAndAllocationFilterForwarding(t *testing.T) {
+	catID := uuid.New()
+	allocCatID := uuid.New()
+	var captured ListFilter
+
+	repo := &mockRepository{
+		listFn: func(_ context.Context, _ uuid.UUID, filter ListFilter) ([]Transaction, error) {
+			captured = filter
+			return []Transaction{}, nil
+		},
+	}
+	svc := NewService(repo)
+
+	_, err := svc.ListTransactions(context.Background(), uuid.New(), ListFilter{
+		CategoryID:           &catID,
+		NoCategory:           true,
+		AllocationCategoryID: &allocCatID,
+		OnlyAllocation:       true,
+		NoAllocation:         true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if captured.CategoryID == nil || *captured.CategoryID != catID {
+		t.Errorf("expected CategoryID %s, got %v", catID, captured.CategoryID)
+	}
+	if !captured.NoCategory {
+		t.Error("expected NoCategory to be true")
+	}
+	if captured.AllocationCategoryID == nil || *captured.AllocationCategoryID != allocCatID {
+		t.Errorf("expected AllocationCategoryID %s, got %v", allocCatID, captured.AllocationCategoryID)
+	}
+	if !captured.OnlyAllocation {
+		t.Error("expected OnlyAllocation to be true")
+	}
+	if !captured.NoAllocation {
+		t.Error("expected NoAllocation to be true")
+	}
+}

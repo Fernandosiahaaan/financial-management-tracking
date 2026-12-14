@@ -74,7 +74,7 @@ describe('TransactionsManager Component', () => {
     await waitFor(() => {
       expect(screen.getByText('Lunch at cafe')).toBeInTheDocument();
       expect(screen.getAllByText('BCA Checking').length).toBeGreaterThan(0);
-      expect(screen.getByText('Food & Dining')).toBeInTheDocument();
+      expect(screen.getAllByText('Food & Dining').length).toBeGreaterThan(0);
       expect(screen.getByText('Total Expense')).toBeInTheDocument();
     });
   });
@@ -177,6 +177,81 @@ describe('TransactionsManager Component', () => {
           account_id: 'acc-1',
           category_id: 'cat-1',
           allocation_category_id: 'cat-1',
+        })
+      );
+    });
+  });
+
+  it('filters transactions by category and allocation pool', async () => {
+    vi.spyOn(accountsApi, 'listAccounts').mockResolvedValue(mockAccounts);
+    vi.spyOn(categoriesApi, 'listCategories').mockResolvedValue(mockCategories);
+    vi.spyOn(allocationsApi, 'listAllocationPools').mockResolvedValue([
+      {
+        category_id: 'cat-1',
+        category_name: 'Food & Dining',
+        accumulated_amount: 50000000,
+        used_amount: 10000000,
+        available_balance: 40000000,
+      },
+    ]);
+    const listSpy = vi.spyOn(transactionsApi, 'listTransactions').mockResolvedValue([]);
+
+    render(<TransactionsManager />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Category$/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Allocation$/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/^Category$/i), { target: { value: 'cat-1' } });
+    fireEvent.change(screen.getByLabelText(/^Allocation$/i), { target: { value: 'cat-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Filter$/i }));
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          category_id: 'cat-1',
+          allocation_category_id: 'cat-1',
+        })
+      );
+    });
+
+    // Also test filtering all allocation-funded transactions
+    fireEvent.change(screen.getByLabelText(/^Category$/i), { target: { value: 'ALL' } });
+    fireEvent.change(screen.getByLabelText(/^Allocation$/i), { target: { value: 'ONLY_ALLOCATION' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Filter$/i }));
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          allocation_only: true,
+        })
+      );
+    });
+  });
+
+  it('filters transactions by non-category and non-allocation', async () => {
+    vi.spyOn(accountsApi, 'listAccounts').mockResolvedValue(mockAccounts);
+    vi.spyOn(categoriesApi, 'listCategories').mockResolvedValue(mockCategories);
+    vi.spyOn(allocationsApi, 'listAllocationPools').mockResolvedValue([]);
+    const listSpy = vi.spyOn(transactionsApi, 'listTransactions').mockResolvedValue([]);
+
+    render(<TransactionsManager />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Category$/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Allocation$/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/^Category$/i), { target: { value: 'NO_CATEGORY' } });
+    fireEvent.change(screen.getByLabelText(/^Allocation$/i), { target: { value: 'NO_ALLOCATION' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Filter$/i }));
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          no_category: true,
+          no_allocation: true,
         })
       );
     });

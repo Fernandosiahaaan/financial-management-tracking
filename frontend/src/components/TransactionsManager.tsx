@@ -14,7 +14,7 @@ import { type AllocationPool, listAllocationPools } from '../api/allocations';
 import { formatRupiah, formatNumberIDR, parseRupiahToCents, formatCurrencyInput } from '../utils/currency';
 import { usePrivacy } from '../context/PrivacyContext';
 import { PrivacyToggle } from './PrivacyToggle';
-import { Plus, Pencil, Trash2, X, ArrowDownRight, ArrowUpRight, ArrowLeftRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, X, ArrowDownRight, ArrowUpRight, ArrowLeftRight, Filter, RotateCcw } from 'lucide-react';
 
 interface TransactionsManagerProps {
   onBalanceChange?: () => void;
@@ -32,6 +32,8 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   // Filters
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [selectedAccountId, setSelectedAccountId] = useState<string>('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [selectedAllocationCategoryId, setSelectedAllocationCategoryId] = useState<string>('ALL');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
 
@@ -51,13 +53,57 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const buildFilter = (overrides?: {
+    type?: string;
+    accountId?: string;
+    categoryId?: string;
+    allocationCategoryId?: string;
+    start?: string;
+    end?: string;
+  }) => {
+    const t = overrides?.type ?? selectedType;
+    const acc = overrides?.accountId ?? selectedAccountId;
+    const cat = overrides?.categoryId ?? selectedCategoryId;
+    const alloc = overrides?.allocationCategoryId ?? selectedAllocationCategoryId;
+    const sd = overrides?.start ?? startDate;
+    const ed = overrides?.end ?? endDate;
+
+    const filter: Parameters<typeof listTransactions>[0] = {};
+    if (t !== 'ALL') {
+      filter.type = t as TransactionType;
+    }
+    if (acc !== 'ALL') {
+      filter.account_id = acc;
+    }
+    if (cat === 'NO_CATEGORY') {
+      filter.no_category = true;
+    } else if (cat !== 'ALL') {
+      filter.category_id = cat;
+    }
+    if (alloc === 'ONLY_ALLOCATION') {
+      filter.allocation_only = true;
+    } else if (alloc === 'NO_ALLOCATION') {
+      filter.no_allocation = true;
+    } else if (alloc !== 'ALL') {
+      filter.allocation_category_id = alloc;
+    }
+    if (sd) {
+      filter.start_date = sd;
+    }
+    if (ed) {
+      filter.end_date = ed;
+    }
+    return Object.keys(filter).length > 0 ? filter : undefined;
+  };
+
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
 
+      const activeFilter = buildFilter();
       const [txs, accs, cats, pools] = await Promise.all([
-        listTransactions(),
+        activeFilter ? listTransactions(activeFilter) : listTransactions(),
         listAccounts(),
         listCategories(),
         listAllocationPools().catch(() => []),
@@ -75,30 +121,63 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   };
 
   useEffect(() => {
-    loadData();
+    let cancelled = false;
+    async function fetchInitialData() {
+      try {
+        const [txs, accs, cats, pools] = await Promise.all([
+          listTransactions(),
+          listAccounts(),
+          listCategories(),
+          listAllocationPools().catch(() => []),
+        ]);
+        if (cancelled) return;
+        setTransactions(txs);
+        setAccounts(accs);
+        setCategories(cats);
+        setAllocationPools(pools);
+      } catch (err) {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load transaction data');
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+    void fetchInitialData();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleApplyFilter = async () => {
     try {
       setLoading(true);
       setError(null);
-      const filter: Parameters<typeof listTransactions>[0] = {};
-      if (selectedType !== 'ALL') {
-        filter.type = selectedType as TransactionType;
-      }
-      if (selectedAccountId !== 'ALL') {
-        filter.account_id = selectedAccountId;
-      }
-      if (startDate) {
-        filter.start_date = startDate;
-      }
-      if (endDate) {
-        filter.end_date = endDate;
-      }
-      const data = await listTransactions(filter);
+      const activeFilter = buildFilter();
+      const data = activeFilter ? await listTransactions(activeFilter) : await listTransactions();
       setTransactions(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to filter transactions');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetFilters = async () => {
+    setSelectedType('ALL');
+    setSelectedAccountId('ALL');
+    setSelectedCategoryId('ALL');
+    setSelectedAllocationCategoryId('ALL');
+    setStartDate('');
+    setEndDate('');
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await listTransactions();
+      setTransactions(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset filters');
     } finally {
       setLoading(false);
     }
@@ -268,26 +347,23 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
   }, [categories, formType]);
 
   // Cumulative allocation pools available for EXPENSE transactions
-  const selectableAllocationPools = useMemo(() => {
-    return allocationPools
-      .map((pool) => {
-        const ownPreviousAmount =
-          editingTx &&
-          editingTx.type === 'EXPENSE' &&
-          editingTx.allocation_category_id === pool.category_id
-            ? editingTx.amount
-            : 0;
-        return {
-          ...pool,
-          effectiveAvailable: pool.available_balance + ownPreviousAmount,
-        };
-      })
-      .filter(
-        (pool) =>
-          pool.effectiveAvailable > 0 ||
-          (editingTx && editingTx.allocation_category_id === pool.category_id)
-      );
-  }, [allocationPools, editingTx]);
+  const editingAllocationCategoryId = editingTx?.allocation_category_id;
+  const editingAllocationRefund =
+    editingTx?.type === 'EXPENSE' && editingTx.allocation_category_id ? editingTx.amount : 0;
+
+  const selectableAllocationPools = allocationPools
+    .map((pool) => {
+      const ownPreviousAmount =
+        editingAllocationCategoryId === pool.category_id ? editingAllocationRefund : 0;
+      return {
+        ...pool,
+        effectiveAvailable: pool.available_balance + ownPreviousAmount,
+      };
+    })
+    .filter(
+      (pool) =>
+        pool.effectiveAvailable > 0 || editingAllocationCategoryId === pool.category_id
+    );
 
   return (
     <div className="transactions-manager">
@@ -359,6 +435,43 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
           </div>
 
           <div className="filter-group">
+            <label htmlFor="filter-category">Category</label>
+            <select
+              id="filter-category"
+              value={selectedCategoryId}
+              onChange={(e) => setSelectedCategoryId(e.target.value)}
+              className="filter-select"
+            >
+              <option value="ALL">All Categories</option>
+              <option value="NO_CATEGORY">No Category</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="filter-group">
+            <label htmlFor="filter-allocation">Allocation</label>
+            <select
+              id="filter-allocation"
+              value={selectedAllocationCategoryId}
+              onChange={(e) => setSelectedAllocationCategoryId(e.target.value)}
+              className="filter-select"
+            >
+              <option value="ALL">All Sources</option>
+              <option value="ONLY_ALLOCATION">Using Allocation</option>
+              <option value="NO_ALLOCATION">Non-Allocation</option>
+              {allocationPools.map((pool) => (
+                <option key={pool.category_id} value={pool.category_id}>
+                  {pool.category_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="filter-group">
             <label htmlFor="filter-start-date">From</label>
             <input
               id="filter-start-date"
@@ -380,9 +493,23 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
             />
           </div>
 
-          <button onClick={handleApplyFilter} className="btn-filter-apply" type="button">
-            Filter
-          </button>
+          <div className="tx-filter-actions">
+            <button onClick={handleApplyFilter} className="btn-filter-apply" type="button" id="btn-apply-filter">
+              <Filter size={14} className="btn-icon-svg" />
+              <span>Filter</span>
+            </button>
+            {(selectedType !== 'ALL' ||
+              selectedAccountId !== 'ALL' ||
+              selectedCategoryId !== 'ALL' ||
+              selectedAllocationCategoryId !== 'ALL' ||
+              startDate !== '' ||
+              endDate !== '') && (
+              <button onClick={handleResetFilters} className="btn-filter-reset" type="button" id="btn-reset-filter">
+                <RotateCcw size={13} className="btn-icon-svg" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <button
@@ -518,235 +645,235 @@ export const TransactionsManager: React.FC<TransactionsManagerProps> = ({ onBala
               aria-modal="true"
               aria-labelledby="modal-tx-title"
             >
-          <div className="modal-card">
-            <div className="modal-header">
-              <div className="modal-header-title">
-                <span className="modal-icon-badge">
-                  {formType === 'EXPENSE' ? '💸' : formType === 'INCOME' ? '💰' : '🔄'}
-                </span>
-                <h3 id="modal-tx-title">{editingTx ? 'Edit Transaction' : 'Record Transaction'}</h3>
-              </div>
-              <button
-                onClick={handleCloseModal}
-                className="btn-close"
-                type="button"
-                aria-label="Tutup Modal"
-                title="Tutup (Esc)"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleFormSubmit} className="modal-form">
-              {formError && (
-                <div className="form-error-banner" role="alert">
-                  {formError}
-                </div>
-              )}
-
-              {/* Type Switcher Tabs */}
-              <div className="form-type-selector">
-                <button
-                  type="button"
-                  className={`type-tab-btn ${formType === 'EXPENSE' ? 'active expense' : ''}`}
-                  onClick={() => {
-                    setFormType('EXPENSE');
-                    setFormCategoryId('');
-                  }}
-                >
-                  <ArrowDownRight size={15} />
-                  <span>Expense</span>
-                </button>
-                <button
-                  type="button"
-                  className={`type-tab-btn ${formType === 'INCOME' ? 'active income' : ''}`}
-                  onClick={() => {
-                    setFormType('INCOME');
-                    setFormCategoryId('');
-                    setFormAllocationCategoryId('');
-                  }}
-                >
-                  <ArrowUpRight size={15} />
-                  <span>Income</span>
-                </button>
-                <button
-                  type="button"
-                  className={`type-tab-btn ${formType === 'TRANSFER' ? 'active transfer' : ''}`}
-                  onClick={() => {
-                    setFormType('TRANSFER');
-                    setFormCategoryId('');
-                    setFormAllocationCategoryId('');
-                  }}
-                >
-                  <ArrowLeftRight size={15} />
-                  <span>Transfer</span>
-                </button>
-              </div>
-
-              {/* Source Account */}
-              <div className="form-group">
-                <label htmlFor="tx-account">
-                  {formType === 'TRANSFER' ? 'Source Account' : 'Account'} *
-                </label>
-                <select
-                  id="tx-account"
-                  className="form-select"
-                  value={formAccountId}
-                  onChange={(e) => setFormAccountId(e.target.value)}
-                  required
-                >
-                  <option value="" disabled>
-                    Select Account
-                  </option>
-                  {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({formatRupiah(acc.current_balance)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Destination Account (TRANSFER only) */}
-              {formType === 'TRANSFER' && (
-                <div className="form-group">
-                  <label htmlFor="tx-dest-account">Destination Account *</label>
-                  <select
-                    id="tx-dest-account"
-                    className="form-select"
-                    value={formDestAccountId}
-                    onChange={(e) => setFormDestAccountId(e.target.value)}
-                    required
+              <div className="modal-card">
+                <div className="modal-header">
+                  <div className="modal-header-title">
+                    <span className="modal-icon-badge">
+                      {formType === 'EXPENSE' ? '💸' : formType === 'INCOME' ? '💰' : '🔄'}
+                    </span>
+                    <h3 id="modal-tx-title">{editingTx ? 'Edit Transaction' : 'Record Transaction'}</h3>
+                  </div>
+                  <button
+                    onClick={handleCloseModal}
+                    className="btn-close"
+                    type="button"
+                    aria-label="Tutup Modal"
+                    title="Tutup (Esc)"
                   >
-                    <option value="" disabled>
-                      Select Destination Account
-                    </option>
-                    {accounts
-                      .filter((acc) => acc.id !== formAccountId)
-                      .map((acc) => (
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <form onSubmit={handleFormSubmit} className="modal-form">
+                  {formError && (
+                    <div className="form-error-banner" role="alert">
+                      {formError}
+                    </div>
+                  )}
+
+                  {/* Type Switcher Tabs */}
+                  <div className="form-type-selector">
+                    <button
+                      type="button"
+                      className={`type-tab-btn ${formType === 'EXPENSE' ? 'active expense' : ''}`}
+                      onClick={() => {
+                        setFormType('EXPENSE');
+                        setFormCategoryId('');
+                      }}
+                    >
+                      <ArrowDownRight size={15} />
+                      <span>Expense</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`type-tab-btn ${formType === 'INCOME' ? 'active income' : ''}`}
+                      onClick={() => {
+                        setFormType('INCOME');
+                        setFormCategoryId('');
+                        setFormAllocationCategoryId('');
+                      }}
+                    >
+                      <ArrowUpRight size={15} />
+                      <span>Income</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`type-tab-btn ${formType === 'TRANSFER' ? 'active transfer' : ''}`}
+                      onClick={() => {
+                        setFormType('TRANSFER');
+                        setFormCategoryId('');
+                        setFormAllocationCategoryId('');
+                      }}
+                    >
+                      <ArrowLeftRight size={15} />
+                      <span>Transfer</span>
+                    </button>
+                  </div>
+
+                  {/* Source Account */}
+                  <div className="form-group">
+                    <label htmlFor="tx-account">
+                      {formType === 'TRANSFER' ? 'Source Account' : 'Account'} *
+                    </label>
+                    <select
+                      id="tx-account"
+                      className="form-select"
+                      value={formAccountId}
+                      onChange={(e) => setFormAccountId(e.target.value)}
+                      required
+                    >
+                      <option value="" disabled>
+                        Select Account
+                      </option>
+                      {accounts.map((acc) => (
                         <option key={acc.id} value={acc.id}>
                           {acc.name} ({formatRupiah(acc.current_balance)})
                         </option>
                       ))}
-                  </select>
-                </div>
-              )}
+                    </select>
+                  </div>
 
-              {/* Category (EXPENSE & INCOME) */}
-              {formType !== 'TRANSFER' && (
-                <div className="form-group">
-                  <label htmlFor="tx-category">Category (Optional)</label>
-                  <select
-                    id="tx-category"
-                    className="form-select"
-                    value={formCategoryId}
-                    onChange={(e) => setFormCategoryId(e.target.value)}
-                  >
-                    <option value="">No Category</option>
-                    {availableCategories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+                  {/* Destination Account (TRANSFER only) */}
+                  {formType === 'TRANSFER' && (
+                    <div className="form-group">
+                      <label htmlFor="tx-dest-account">Destination Account *</label>
+                      <select
+                        id="tx-dest-account"
+                        className="form-select"
+                        value={formDestAccountId}
+                        onChange={(e) => setFormDestAccountId(e.target.value)}
+                        required
+                      >
+                        <option value="" disabled>
+                          Select Destination Account
+                        </option>
+                        {accounts
+                          .filter((acc) => acc.id !== formAccountId)
+                          .map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name} ({formatRupiah(acc.current_balance)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
 
-              {/* Use Allocation Fund (EXPENSE only) */}
-              {formType === 'EXPENSE' && selectableAllocationPools.length > 0 && (
-                <div className="form-group">
-                  <label htmlFor="tx-allocation">Use Allocation Fund (Optional)</label>
-                  <select
-                    id="tx-allocation"
-                    className="form-select"
-                    value={formAllocationCategoryId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setFormAllocationCategoryId(nextId);
-                      if (nextId && !formCategoryId && availableCategories.some((c) => c.id === nextId)) {
-                        setFormCategoryId(nextId);
-                      }
-                    }}
-                  >
-                    <option value="">Regular Expense / Monthly Budget (No Allocation)</option>
-                    {selectableAllocationPools.map((pool) => (
-                      <option key={pool.category_id} value={pool.category_id}>
-                        {pool.category_name} (Available: {formatRupiah(pool.effectiveAvailable)})
-                      </option>
-                    ))}
-                  </select>
-                  <small className="help-text">
-                    Uses saved allocation balance from current &amp; past cycles without consuming your monthly category budget.
-                  </small>
-                </div>
-              )}
+                  {/* Category (EXPENSE & INCOME) */}
+                  {formType !== 'TRANSFER' && (
+                    <div className="form-group">
+                      <label htmlFor="tx-category">Category (Optional)</label>
+                      <select
+                        id="tx-category"
+                        className="form-select"
+                        value={formCategoryId}
+                        onChange={(e) => setFormCategoryId(e.target.value)}
+                      >
+                        <option value="">No Category</option>
+                        {availableCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
-              {/* Amount */}
-              <div className="form-group">
-                <label htmlFor="tx-amount">Amount (IDR) *</label>
-                <input
-                  id="tx-amount"
-                  type="text"
-                  placeholder="0,00"
-                  value={formAmount}
-                  onChange={(e) => setFormAmount(e.target.value)}
-                  onBlur={() => setFormAmount(formatCurrencyInput(formAmount))}
-                  required
-                />
-                <small className="help-text">Format: xxx.xxx,00 (contoh: 50.000,00)</small>
-                {formAmount && parseRupiahToCents(formAmount) > 0 && (
-                  <span className="balance-preview">
-                    {formatRupiah(parseRupiahToCents(formAmount))}
-                  </span>
-                )}
+                  {/* Use Allocation Fund (EXPENSE only) */}
+                  {formType === 'EXPENSE' && selectableAllocationPools.length > 0 && (
+                    <div className="form-group">
+                      <label htmlFor="tx-allocation">Use Allocation Fund (Optional)</label>
+                      <select
+                        id="tx-allocation"
+                        className="form-select"
+                        value={formAllocationCategoryId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setFormAllocationCategoryId(nextId);
+                          if (nextId && !formCategoryId && availableCategories.some((c) => c.id === nextId)) {
+                            setFormCategoryId(nextId);
+                          }
+                        }}
+                      >
+                        <option value="">Regular Expense / Monthly Budget (No Allocation)</option>
+                        {selectableAllocationPools.map((pool) => (
+                          <option key={pool.category_id} value={pool.category_id}>
+                            {pool.category_name} (Available: {formatRupiah(pool.effectiveAvailable)})
+                          </option>
+                        ))}
+                      </select>
+                      <small className="help-text">
+                        Uses saved allocation balance from current &amp; past cycles without consuming your monthly category budget.
+                      </small>
+                    </div>
+                  )}
+
+                  {/* Amount */}
+                  <div className="form-group">
+                    <label htmlFor="tx-amount">Amount (IDR) *</label>
+                    <input
+                      id="tx-amount"
+                      type="text"
+                      placeholder="0,00"
+                      value={formAmount}
+                      onChange={(e) => setFormAmount(e.target.value)}
+                      onBlur={() => setFormAmount(formatCurrencyInput(formAmount))}
+                      required
+                    />
+                    <small className="help-text">Format: xxx.xxx,00 (contoh: 50.000,00)</small>
+                    {formAmount && parseRupiahToCents(formAmount) > 0 && (
+                      <span className="balance-preview">
+                        {formatRupiah(parseRupiahToCents(formAmount))}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Transaction Date (allows backdating) */}
+                  <div className="form-group">
+                    <label htmlFor="tx-date">Transaction Date *</label>
+                    <input
+                      id="tx-date"
+                      type="date"
+                      value={formDate}
+                      onChange={(e) => setFormDate(e.target.value)}
+                      required
+                    />
+                    <small className="help-text">
+                      You may record backdated transactions to accurately capture past expenses or income.
+                    </small>
+                  </div>
+
+                  {/* Description */}
+                  <div className="form-group">
+                    <label htmlFor="tx-description">Description / Notes</label>
+                    <textarea
+                      id="tx-description"
+                      rows={2}
+                      placeholder="What was this transaction for?"
+                      value={formDescription}
+                      onChange={(e) => setFormDescription(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="modal-actions">
+                    <button
+                      type="button"
+                      onClick={handleCloseModal}
+                      className="btn-cancel"
+                      disabled={isSubmitting}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-submit"
+                      disabled={isSubmitting}
+                    >
+                      {isSubmitting ? 'Saving...' : editingTx ? 'Update Transaction' : 'Save Transaction'}
+                    </button>
+                  </div>
+                </form>
               </div>
-
-              {/* Transaction Date (allows backdating) */}
-              <div className="form-group">
-                <label htmlFor="tx-date">Transaction Date *</label>
-                <input
-                  id="tx-date"
-                  type="date"
-                  value={formDate}
-                  onChange={(e) => setFormDate(e.target.value)}
-                  required
-                />
-                <small className="help-text">
-                  You may record backdated transactions to accurately capture past expenses or income.
-                </small>
-              </div>
-
-              {/* Description */}
-              <div className="form-group">
-                <label htmlFor="tx-description">Description / Notes</label>
-                <textarea
-                  id="tx-description"
-                  rows={2}
-                  placeholder="What was this transaction for?"
-                  value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
-                />
-              </div>
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  onClick={handleCloseModal}
-                  className="btn-cancel"
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-submit"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? 'Saving...' : editingTx ? 'Update Transaction' : 'Save Transaction'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </div>
           );
           return typeof document !== 'undefined'
             ? createPortal(modalContent, document.body)

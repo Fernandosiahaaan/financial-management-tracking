@@ -101,6 +101,30 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if cat := q.Get("category_id"); cat != "" {
+		if catID, err := uuid.Parse(cat); err == nil {
+			filter.CategoryID = &catID
+		}
+	}
+
+	if q.Get("no_category") == "true" {
+		filter.NoCategory = true
+	}
+
+	if allocCat := q.Get("allocation_category_id"); allocCat != "" {
+		if allocCatID, err := uuid.Parse(allocCat); err == nil {
+			filter.AllocationCategoryID = &allocCatID
+		}
+	}
+
+	if q.Get("allocation_only") == "true" {
+		filter.OnlyAllocation = true
+	}
+
+	if q.Get("no_allocation") == "true" {
+		filter.NoAllocation = true
+	}
+
 	if lim := q.Get("limit"); lim != "" {
 		if l, err := strconv.Atoi(lim); err == nil && l > 0 {
 			filter.Limit = l

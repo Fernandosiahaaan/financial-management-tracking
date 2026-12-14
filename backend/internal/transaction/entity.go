@@ -82,12 +82,17 @@ type UpdateTransactionRequest struct {
 
 // ListFilter specifies query parameters for filtering transactions.
 type ListFilter struct {
-	StartDate string     `json:"start_date,omitempty"` // YYYY-MM-DD
-	EndDate   string     `json:"end_date,omitempty"`   // YYYY-MM-DD
-	Type      *Type      `json:"type,omitempty"`
-	AccountID *uuid.UUID `json:"account_id,omitempty"`
-	Limit     int        `json:"limit,omitempty"`
-	Offset    int        `json:"offset,omitempty"`
+	StartDate            string     `json:"start_date,omitempty"` // YYYY-MM-DD
+	EndDate              string     `json:"end_date,omitempty"`   // YYYY-MM-DD
+	Type                 *Type      `json:"type,omitempty"`
+	AccountID            *uuid.UUID `json:"account_id,omitempty"`
+	CategoryID           *uuid.UUID `json:"category_id,omitempty"`
+	NoCategory           bool       `json:"no_category,omitempty"`
+	AllocationCategoryID *uuid.UUID `json:"allocation_category_id,omitempty"`
+	OnlyAllocation       bool       `json:"only_allocation,omitempty"`
+	NoAllocation         bool       `json:"no_allocation,omitempty"`
+	Limit                int        `json:"limit,omitempty"`
+	Offset               int        `json:"offset,omitempty"`
 }
 
 var (
